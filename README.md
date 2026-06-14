@@ -6,7 +6,7 @@ A command-line tool for extracting and presenting structured intelligence from [
 
 ## Overview
 
-Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and surfaces the fields that matter most for triage and reporting — alert signatures, network context, indicators of compromise, and more — in a clean, readable format.
+Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and surfaces the fields that matter most for triage and reporting such as alert signatures, network context, indicators of compromise, and more in a clean, readable format.
 
 ---
 
@@ -21,7 +21,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - Source and destination IPs and ports
   - Protocol
 - Extract **IOCs** where available (missing fields are silently skipped):
-  - Suspicious IP — context-aware: source for inbound, destination for outbound; inferred from RFC1918 ranges when direction is absent
+  - Suspicious IP - context-aware: source for inbound, destination for outbound; inferred from RFC1918 ranges when direction is absent
   - Protocol string (TLS SNI, DNS query name, HTTP hostname, or transport protocol)
   - URL path
   - HTTP User-Agent
