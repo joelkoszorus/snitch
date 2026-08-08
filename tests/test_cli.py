@@ -1,0 +1,241 @@
+"""Tests for CLI-level behavior."""
+import csv
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from snitch.cli import build_parser, main, use_color
+
+SAMPLE = str(Path(__file__).parent / "samples" / "alert1.json")
+
+
+def run_cli(monkeypatch, capsys, *argv):
+    """Invoke main() with *argv* and return (exit_code, stdout, stderr)."""
+    monkeypatch.setattr(sys, "argv", ["snitch", *argv])
+    code = 0
+    try:
+        main()
+    except SystemExit as exc:
+        code = exc.code or 0
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+@pytest.fixture
+def many_events(tmp_path):
+    """A file of repeated alerts, for exercising --limit, --summary and filters."""
+    events = []
+    for i in range(6):
+        events.append({
+            "event_type": "alert",
+            "timestamp": f"2026-03-10T04:0{i}:00.000000+0000",
+            "src_ip": "203.0.113.9", "dest_ip": "10.0.0.5",
+            "src_port": 1000 + i, "dest_port": 80, "proto": "TCP",
+            "direction": "to_server",
+            "community_id": "1:abc=",
+            "alert": {
+                "signature": "ET TEST Repeated" if i < 4 else "ET TEST Other",
+                "signature_id": 1000 if i < 4 else 2000,
+                "severity": 1 if i < 4 else 3,
+                "category": "Test",
+            },
+        })
+    path = tmp_path / "many.json"
+    path.write_text(json.dumps(events), encoding="utf-8")
+    return str(path)
+
+
+class _Stream:
+    """Minimal stdout stand-in with a controllable isatty()."""
+
+    def __init__(self, tty: bool):
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+# --- Color decision -----------------------------------------------------------
+
+def test_color_on_for_interactive_terminal(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert use_color(no_color_flag=False, stream=_Stream(tty=True)) is True
+
+
+def test_color_off_when_not_a_tty(monkeypatch):
+    """Piping to a file or pager must not inject ANSI escapes."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert use_color(no_color_flag=False, stream=_Stream(tty=False)) is False
+
+
+def test_no_color_flag_wins_over_tty(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert use_color(no_color_flag=True, stream=_Stream(tty=True)) is False
+
+
+def test_no_color_env_var_wins_over_tty(monkeypatch):
+    """NO_COLOR disables color even on an interactive terminal."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert use_color(no_color_flag=False, stream=_Stream(tty=True)) is False
+
+
+@pytest.mark.parametrize("value", ["1", "true", "0", "no", "anything"])
+def test_no_color_env_var_any_non_empty_value(monkeypatch, value):
+    """Per no-color.org the value is irrelevant — presence alone disables color."""
+    monkeypatch.setenv("NO_COLOR", value)
+    assert use_color(no_color_flag=False, stream=_Stream(tty=True)) is False
+
+
+def test_empty_no_color_env_var_is_ignored(monkeypatch):
+    """An empty NO_COLOR must not disable color — the spec requires a non-empty value."""
+    monkeypatch.setenv("NO_COLOR", "")
+    assert use_color(no_color_flag=False, stream=_Stream(tty=True)) is True
+
+
+def test_stream_without_isatty_is_treated_as_non_tty(monkeypatch):
+    """A redirected stdout replacement may lack isatty(); fail safe to no color."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert use_color(no_color_flag=False, stream=object()) is False
+
+
+# --- Parser defaults ----------------------------------------------------------
+
+def test_parser_defaults():
+    args = build_parser().parse_args([])
+    assert args.file is None
+    assert args.format == "text"
+    assert args.event_type == "alert"
+    assert args.no_color is False
+
+
+def test_unsupported_event_type_is_rejected():
+    """Only alert is extracted today; a typo must fail loudly, not silently match nothing."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--type", "dns"])
+
+
+# --- End-to-end runs ----------------------------------------------------------
+
+def test_missing_file_exits_1(monkeypatch, capsys, tmp_path):
+    code, _, err = run_cli(monkeypatch, capsys, str(tmp_path / "nope.json"))
+    assert code == 1
+    assert "file not found" in err
+
+
+def test_no_matches_exits_1(monkeypatch, capsys):
+    code, _, err = run_cli(monkeypatch, capsys, SAMPLE, "--sig", "NOTHING MATCHES THIS")
+    assert code == 1
+    assert "No matching events" in err
+
+
+def test_text_output_contains_enrichment(monkeypatch, capsys):
+    code, out, _ = run_cli(monkeypatch, capsys, SAMPLE)
+    assert code == 0
+    assert "Signature ID" in out
+    assert "MITRE Technique" in out
+    assert "Known Exploited" in out
+    assert "Community ID" in out
+
+
+def test_single_event_has_no_index_header(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE)
+    assert "EVENT #" not in out
+
+
+def test_multiple_events_are_indexed(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events)
+    assert out.count("EVENT #") == 6
+    assert "EVENT #1" in out and "EVENT #6" in out
+
+
+def test_limit_caps_output(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--limit", "2")
+    assert out.count("EVENT #") == 2
+
+
+def test_sig_filter_is_case_insensitive(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--sig", "et test repeated",
+                        "--format", "json")
+    assert len(json.loads(out)) == 4
+
+
+def test_severity_filter_is_inclusive_of_more_severe(monkeypatch, capsys, many_events):
+    """--severity 1 keeps only severity 1; --severity 3 keeps everything."""
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--severity", "1", "--format", "json")
+    assert len(json.loads(out)) == 4
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--severity", "3", "--format", "json")
+    assert len(json.loads(out)) == 6
+
+
+def test_since_absolute_timestamp(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events,
+                        "--since", "2026-03-10T04:03:00+0000", "--format", "json")
+    assert len(json.loads(out)) == 3
+
+
+def test_since_rejects_garbage_with_exit_2(monkeypatch, capsys):
+    code, _, err = run_cli(monkeypatch, capsys, SAMPLE, "--since", "not-a-duration")
+    assert code == 2
+    assert "unrecognised --since" in err
+
+
+def test_since_relative_duration_excludes_old_events(monkeypatch, capsys, many_events):
+    """Fixtures are dated 2026-03, so a recent window correctly matches nothing."""
+    code, _, err = run_cli(monkeypatch, capsys, many_events, "--since", "1h")
+    assert code == 1
+    assert "No matching events" in err
+
+
+def test_summary_collapses_duplicates(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--summary", "--format", "json")
+    rows = json.loads(out)
+    assert len(rows) == 2
+    assert rows[0]["Count"] == 4
+    assert rows[0]["First Seen"] == "2026-03-10T04:00:00.000000+0000"
+    assert rows[0]["Last Seen"] == "2026-03-10T04:03:00.000000+0000"
+
+
+def test_summary_text_is_tabular(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--summary")
+    assert out.splitlines()[0].startswith("Count")
+
+
+def test_json_output_is_valid(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE, "--format", "json")
+    record = json.loads(out)[0]
+    assert record["event_type"] == "alert"
+    assert record["key_details"]["Signature ID"] == 2034125
+
+
+def test_csv_output_is_valid(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "csv")
+    rows = list(csv.DictReader(io.StringIO(out)))
+    assert len(rows) == 6
+    assert rows[0]["Alert Signature"] == "ET TEST Repeated"
+
+
+def test_csv_drops_ioc_columns_with_no_iocs(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "csv", "--no-iocs")
+    assert "Suspicious IP" not in out.splitlines()[0]
+
+
+def test_markdown_output_shape(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE, "--format", "markdown")
+    assert out.startswith("### Event")
+    assert "| Field | Value |" in out
+
+
+def test_no_iocs_suppresses_section(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE, "--no-iocs")
+    assert "IOCs" not in out
+
+
+def test_stdin_is_used_when_no_file(monkeypatch, capsys, many_events):
+    stream = io.StringIO(Path(many_events).read_text(encoding="utf-8"))
+    stream.isatty = lambda: False
+    monkeypatch.setattr(sys, "stdin", stream)
+    _, out, _ = run_cli(monkeypatch, capsys, "--format", "json")
+    assert len(json.loads(out)) == 6

@@ -1,0 +1,75 @@
+"""Collapse repeated alerts into one row per signature/source/destination.
+
+A live eve.json is dominated by the same scanner tripping the same rule
+hundreds of times. Summarising turns that into a line with a count and a time
+window, which is the difference between a readable triage view and a wall of
+duplicates.
+"""
+from snitch.timeutil import parse_timestamp
+
+# Column order for every renderer that consumes summary rows.
+COLUMNS = [
+    "Count",
+    "Severity",
+    "Signature ID",
+    "Signature",
+    "Source IP",
+    "Destination IP",
+    "First Seen",
+    "Last Seen",
+]
+
+
+def _widen(row: dict, timestamp) -> None:
+    """Stretch the row's First/Last Seen window to include *timestamp*."""
+    if not timestamp:
+        return
+    incoming = parse_timestamp(timestamp)
+    if incoming is None:
+        return
+    for field, keep_earlier in (("First Seen", True), ("Last Seen", False)):
+        current = parse_timestamp(row.get(field))
+        if current is None:
+            row[field] = timestamp
+        elif (incoming < current) if keep_earlier else (incoming > current):
+            row[field] = timestamp
+
+
+def _sort_key(row: dict):
+    """Most frequent first, then most severe (Suricata severity 1 is highest)."""
+    severity = row.get("Severity")
+    return (-row["Count"], severity if isinstance(severity, int) else 99)
+
+
+def summarize(normalized_events) -> list[dict]:
+    """Aggregate normalized alert events into sorted summary rows.
+
+    Memory is bounded by the number of distinct groups rather than the number
+    of events, so this stays usable on an arbitrarily large log.
+    """
+    groups: dict[tuple, dict] = {}
+
+    for norm in normalized_events:
+        key = (
+            norm.get("alert_signature_id"),
+            norm.get("alert_signature"),
+            norm.get("src_ip"),
+            norm.get("dest_ip"),
+        )
+        timestamp = norm.get("timestamp")
+        row = groups.get(key)
+        if row is None:
+            groups[key] = row = {
+                "Count": 0,
+                "Severity": norm.get("alert_severity"),
+                "Signature ID": norm.get("alert_signature_id"),
+                "Signature": norm.get("alert_signature"),
+                "Source IP": norm.get("src_ip"),
+                "Destination IP": norm.get("dest_ip"),
+                "First Seen": timestamp,
+                "Last Seen": timestamp,
+            }
+        row["Count"] += 1
+        _widen(row, timestamp)
+
+    return sorted(groups.values(), key=_sort_key)

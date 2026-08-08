@@ -1,5 +1,4 @@
 """Tests for the alert extractor."""
-import pytest
 from snitch.normalize import normalize
 from snitch.extractors.alert import extract
 
@@ -139,3 +138,98 @@ def test_hostname_used_when_no_sni_or_dns():
     result = extract(normalize(FULL_ALERT))
     # FULL_ALERT has http.hostname but no tls.sni or dns — hostname should win
     assert result["iocs"]["Protocol String"] == "malicious.example.com"
+
+
+# --- Enrichment: rule metadata ------------------------------------------------
+
+ENRICHED_ALERT = {
+    "event_type": "alert",
+    "timestamp": "2026-03-10T04:07:43.014112+0000",
+    "src_ip": "198.51.100.42",
+    "dest_ip": "10.0.0.5",
+    "proto": "TCP",
+    "app_proto": "http",
+    "community_id": "1:LFC0bubXGpyYMMoe/rlRznSwOZI=",
+    "flow": {"bytes_toserver": 1200, "bytes_toclient": 1102},
+    "alert": {
+        "signature": "ET EXPLOIT Something",
+        "severity": 1,
+        "signature_id": 2034125,
+        "metadata": {
+            "cve": ["CVE_2021_41773"],
+            "mitre_tactic_id": ["TA0007"],
+            "mitre_tactic_name": ["Discovery"],
+            "mitre_technique_id": ["T1083"],
+            "mitre_technique_name": ["File_And_Directory_Discovery"],
+            "signature_severity": ["Major"],
+            "confidence": ["High"],
+            "attack_target": ["Web_Server"],
+            "tag": ["Description_Generated_By_Proofpoint_Nexus", "CISA_KEV"],
+        },
+    },
+}
+
+
+def test_signature_id_and_community_id():
+    result = extract(normalize(ENRICHED_ALERT))
+    assert result["key_details"]["Signature ID"] == 2034125
+    assert result["iocs"]["Community ID"] == "1:LFC0bubXGpyYMMoe/rlRznSwOZI="
+
+
+def test_cve_underscores_become_hyphens():
+    assert extract(normalize(ENRICHED_ALERT))["key_details"]["CVE"] == "CVE-2021-41773"
+
+
+def test_mitre_pairs_name_with_id():
+    kd = extract(normalize(ENRICHED_ALERT))["key_details"]
+    assert kd["MITRE Tactic"] == "Discovery (TA0007)"
+    assert kd["MITRE Technique"] == "File And Directory Discovery (T1083)"
+
+
+def test_rule_severity_and_confidence_flattened():
+    kd = extract(normalize(ENRICHED_ALERT))["key_details"]
+    assert kd["Rule Severity"] == "Major"
+    assert kd["Confidence"] == "High"
+    assert kd["Attack Target"] == "Web Server"
+
+
+def test_kev_detected_from_tag_list():
+    assert extract(normalize(ENRICHED_ALERT))["key_details"]["Known Exploited"] == "Yes (CISA KEV)"
+
+
+def test_kev_absent_when_not_tagged():
+    event = {"event_type": "alert", "alert": {"signature": "x", "metadata": {"tag": ["Exploit"]}}}
+    assert extract(normalize(event))["key_details"]["Known Exploited"] is None
+
+
+def test_flow_bytes_and_app_proto():
+    kd = extract(normalize(ENRICHED_ALERT))["key_details"]
+    assert kd["App Protocol"] == "http"
+    assert kd["Bytes To Server"] == 1200
+    assert kd["Bytes To Client"] == 1102
+
+
+def test_multi_valued_metadata_is_joined():
+    event = {"event_type": "alert",
+             "alert": {"signature": "x", "metadata": {"cve": ["CVE_2021_1", "CVE_2021_2"]}}}
+    assert extract(normalize(event))["key_details"]["CVE"] == "CVE-2021-1, CVE-2021-2"
+
+
+def test_scalar_metadata_from_elasticsearch_is_accepted():
+    """An ES export may collapse a one-element list to a bare string."""
+    event = {"event_type": "alert", "_es_fields": {"alert.metadata.cve": "CVE_2019_0708"}}
+    assert extract(normalize(event))["key_details"]["CVE"] == "CVE-2019-0708"
+
+
+def test_mitre_id_alone_still_renders():
+    event = {"event_type": "alert",
+             "alert": {"signature": "x", "metadata": {"mitre_tactic_id": ["TA0007"]}}}
+    assert extract(normalize(event))["key_details"]["MITRE Tactic"] == "TA0007"
+
+
+def test_enrichment_absent_leaves_none():
+    kd = extract(normalize(MINIMAL_ALERT))["key_details"]
+    for field in ("Signature ID", "CVE", "MITRE Tactic", "Rule Severity",
+                  "Confidence", "Known Exploited", "App Protocol", "Bytes To Server"):
+        assert kd[field] is None, field
+    assert "Community ID" not in extract(normalize(MINIMAL_ALERT))["iocs"]

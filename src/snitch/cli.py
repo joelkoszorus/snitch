@@ -1,5 +1,6 @@
 """Command-line interface for snitch."""
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -19,15 +20,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--format",
-        choices=["text", "json"],
+        choices=["text", "json", "markdown", "csv"],
         default="text",
         help="Output format (default: text)",
     )
     parser.add_argument(
         "--type",
         dest="event_type",
-        metavar="TYPE",
-        help="Filter by event type: alert, http, dns, tls, flow (default: alert)",
+        choices=["alert"],
+        default="alert",
+        help="Filter by event type (default: alert). Only alert events are "
+             "supported today; other EVE types are not yet extracted.",
     )
     parser.add_argument(
         "--sig",
@@ -41,6 +44,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show only the first N matching events",
     )
     parser.add_argument(
+        "--severity",
+        type=int,
+        metavar="N",
+        help="Show only events at or above severity N. Suricata severity is "
+             "inverted, so 1 is the most severe and --severity 2 means 1 and 2.",
+    )
+    parser.add_argument(
+        "--since",
+        metavar="WHEN",
+        help="Show only events at or after WHEN: a duration such as 30m, 24h, "
+             "7d, 2w, or a timestamp such as 2026-03-10",
+    )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Collapse repeated alerts into one row per signature/source/"
+             "destination with a count and time window",
+    )
+    parser.add_argument(
         "--no-iocs",
         action="store_true",
         help="Suppress the IOCs section",
@@ -48,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-color",
         action="store_true",
-        help="Disable colored output",
+        help="Disable colored output (also honors the NO_COLOR environment variable)",
     )
     parser.add_argument(
         "--version",
@@ -58,14 +80,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def use_color(no_color_flag: bool, stream) -> bool:
+    """Decide whether to emit ANSI color on *stream*.
+
+    Color is suppressed by the --no-color flag, by the NO_COLOR convention
+    (https://no-color.org — any non-empty value disables color), or when the
+    stream is not an interactive terminal (e.g. piped to a file or `less`).
+    """
+    if no_color_flag or os.environ.get("NO_COLOR"):
+        return False
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
+    from snitch import summary as summary_mod
     from snitch.loader import iter_events
     from snitch.normalize import normalize
     from snitch.extractors.alert import extract as extract_alert
-    from snitch.formatter import render_text, render_json
+    from snitch.formatter import (
+        flatten_record, render_csv, render_json, render_markdown,
+        render_table_markdown, render_table_text, render_text,
+    )
+    from snitch.timeutil import parse_since, parse_timestamp
 
     # Validate file path before processing
     if args.file is not None:
@@ -74,45 +113,93 @@ def main() -> None:
             print(f"snitch: file not found: {args.file}", file=sys.stderr)
             sys.exit(1)
 
-    color = not args.no_color and sys.stdout.isatty()
+    # Resolve --since up front so a bad value is a usage error, not an empty result.
+    since_cutoff = None
+    if args.since:
+        try:
+            since_cutoff = parse_since(args.since)
+        except ValueError as exc:
+            print(f"snitch: {exc}", file=sys.stderr)
+            sys.exit(2)
+
+    color = use_color(args.no_color, sys.stdout)
     show_iocs = not args.no_iocs
-    target_type = args.event_type or "alert"
+    target_type = args.event_type
 
-    json_records = []
-    text_buffer  = []  # (index, norm, result) — held until count is known
-    count = 0
+    def matching():
+        """Yield each normalized event passing the active filters."""
+        emitted = 0
+        for raw in iter_events(args.file):
+            norm = normalize(raw)
 
-    for raw in iter_events(args.file):
-        norm = normalize(raw)
-
-        if norm.get("event_type") != target_type:
-            continue
-
-        if args.sig:
-            sig = (norm.get("alert_signature") or "").lower()
-            if args.sig.lower() not in sig:
+            if norm.get("event_type") != target_type:
                 continue
 
-        if args.limit is not None and count >= args.limit:
-            break
+            if args.sig:
+                sig = (norm.get("alert_signature") or "").lower()
+                if args.sig.lower() not in sig:
+                    continue
 
-        result = extract_alert(norm)
-        count += 1
+            if args.severity is not None:
+                severity = norm.get("alert_severity")
+                # Suricata severity is inverted: 1 is most severe.
+                if not isinstance(severity, int) or severity > args.severity:
+                    continue
 
-        if args.format == "json":
-            json_records.append({
+            if since_cutoff is not None:
+                observed = parse_timestamp(norm.get("timestamp"))
+                if observed is None or observed < since_cutoff:
+                    continue
+
+            if args.limit is not None and emitted >= args.limit:
+                break
+
+            emitted += 1
+            yield norm
+
+    count = 0
+
+    if args.summary:
+        rows = summary_mod.summarize(matching())
+        count = sum(row["Count"] for row in rows)
+        if rows:
+            if args.format == "json":
+                print(render_json(rows))
+            elif args.format == "csv":
+                print(render_csv(rows, summary_mod.COLUMNS))
+            elif args.format == "markdown":
+                print(render_table_markdown(rows, summary_mod.COLUMNS))
+            else:
+                print(render_table_text(rows, summary_mod.COLUMNS, color=color))
+    elif args.format in ("json", "markdown", "csv"):
+        # These formats need every record before writing: a JSON array has to be
+        # closed and a CSV header has to cover every column. Callers working
+        # against very large logs should reach for --limit or --summary.
+        records = []
+        for norm in matching():
+            count += 1
+            records.append({
                 "event_type": norm.get("event_type"),
                 "timestamp":  norm.get("timestamp"),
-                **result,
+                **extract_alert(norm),
             })
-        else:
-            text_buffer.append((count, norm, result))
-
-    if args.format == "json":
-        print(render_json(json_records))
+        if records:
+            if args.format == "json":
+                print(render_json(records))
+            elif args.format == "markdown":
+                print(render_markdown(records, show_iocs=show_iocs))
+            else:
+                rows = [flatten_record(r) for r in records]
+                if not show_iocs:
+                    ioc_fields = {k for r in records for k in (r.get("iocs") or {})}
+                    rows = [{k: v for k, v in row.items() if k not in ioc_fields} for row in rows]
+                print(render_csv(rows))
     else:
-        show_index = len(text_buffer) > 1
-        for index, norm, result in text_buffer:
+        # Stream text output, holding at most one record. The only reason to
+        # look ahead is to decide whether headers carry an "EVENT #n" index,
+        # which is a question of "is there more than one result" — buffering
+        # every record to answer it would undo the loader's streaming.
+        def emit(index, norm, result, show_index):
             print(render_text(
                 index=index,
                 event_type=target_type,
@@ -123,6 +210,20 @@ def main() -> None:
                 color=color,
                 show_index=show_index,
             ))
+
+        pending = None
+        for norm in matching():
+            count += 1
+            result = extract_alert(norm)
+            if count == 1:
+                pending = (norm, result)
+                continue
+            if pending is not None:
+                emit(1, *pending, show_index=True)
+                pending = None
+            emit(count, norm, result, show_index=True)
+        if pending is not None:
+            emit(1, *pending, show_index=False)
 
     if count == 0:
         print("No matching events found.", file=sys.stderr)

@@ -1,0 +1,71 @@
+[
+ {
+  "_index": "suricata-2026.03.11",
+  "_type": "_doc",
+  "_id": "OUTBOUNDc2sample000001",
+  "_version": 1,
+  "_score": null,
+  "fields": {
+   "message": [
+    "{\"timestamp\": \"2026-03-11T02:14:09.882145+0000\", \"flow_id\": 1884213770045512, \"in_iface\": \"bond0\", \"event_type\": \"alert\", \"src_ip\": \"10.62.0.44\", \"src_port\": 49812, \"dest_ip\": \"185.220.101.47\", \"dest_port\": 443, \"proto\": \"TCP\", \"pkt_src\": \"wire/pcap\", \"community_id\": \"1:0pTdBpq8xN7YvQ2mKfR3sLwEjHo=\", \"direction\": \"to_client\", \"alert\": {\"action\": \"allowed\", \"gid\": 1, \"signature_id\": 2027199, \"rev\": 4, \"signature\": \"ET MALWARE Observed Cobalt Strike Beacon TLS SNI to C2 Server\", \"category\": \"A Network Trojan was detected\", \"severity\": 1, \"source\": {\"ip\": \"10.62.0.44\", \"port\": 49812}, \"target\": {\"ip\": \"185.220.101.47\", \"port\": 443}, \"metadata\": {\"attack_target\": [\"Client_Endpoint\"], \"confidence\": [\"High\"], \"created_at\": [\"2022_03_15\"], \"deployment\": [\"Perimeter\"], \"mitre_tactic_id\": [\"TA0011\"], \"mitre_tactic_name\": [\"Command_And_Control\"], \"mitre_technique_id\": [\"T1071\"], \"mitre_technique_name\": [\"Application_Layer_Protocol\"], \"signature_severity\": [\"Major\"], \"tag\": [\"Exploit\"], \"updated_at\": [\"2024_05_02\"]}}, \"tls\": {\"sni\": \"cdn-update.evil-c2.example.net\", \"version\": \"TLS 1.2\", \"ja3\": {\"hash\": \"72a589da586844d7f0818ce684948eea\"}}, \"app_proto\": \"tls\", \"flow\": {\"pkts_toserver\": 12, \"pkts_toclient\": 14, \"bytes_toserver\": 3944, \"bytes_toclient\": 8821, \"start\": \"2026-03-11T02:14:07.115003+0000\", \"src_ip\": \"10.62.0.44\", \"dest_ip\": \"185.220.101.47\", \"src_port\": 49812, \"dest_port\": 443}}"
+   ],
+   "event_type": [
+    "alert"
+   ],
+   "src_ip": [
+    "10.62.0.44"
+   ],
+   "dest_ip": [
+    "185.220.101.47"
+   ],
+   "direction": [
+    "to_client"
+   ],
+   "proto": [
+    "TCP"
+   ],
+   "app_proto": [
+    "tls"
+   ],
+   "community_id": [
+    "1:0pTdBpq8xN7YvQ2mKfR3sLwEjHo="
+   ],
+   "alert.signature": [
+    "ET MALWARE Observed Cobalt Strike Beacon TLS SNI to C2 Server"
+   ],
+   "alert.signature_id": [
+    2027199
+   ],
+   "alert.severity": [
+    1
+   ],
+   "geoip.dest_country.country_name": [
+    "Netherlands"
+   ],
+   "geoip.dest.city_name": [
+    "Amsterdam"
+   ],
+   "geoip.dest.country_code2": [
+    "NL"
+   ],
+   "tls.sni": [
+    "cdn-update.evil-c2.example.net"
+   ],
+   "@timestamp": [
+    "2026-03-11T02:14:09.882Z"
+   ],
+   "timestamp": [
+    "2026-03-11T02:14:09.882Z"
+   ],
+   "host.hostname": [
+    "bonney-lake2"
+   ],
+   "agent.type": [
+    "filebeat"
+   ]
+  },
+  "sort": [
+   1773195249882
+  ]
+ }
+]
