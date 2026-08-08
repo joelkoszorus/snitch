@@ -9,6 +9,9 @@ description = "Extract report-ready intelligence from Suricata EVE JSON logs"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
 [project.scripts]
 snitch = "snitch.cli:main"
 

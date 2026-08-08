@@ -1,0 +1,23 @@
+# Normalize line endings so the repository is byte-identical across platforms.
+#
+# Everything is stored as LF and checked out as LF, overriding a developer's
+# local core.autocrlf setting. This matters here because `install.sh` and the
+# extensionless `snitch` executable are run on Linux, where a CRLF shebang
+# ("#!/usr/bin/env bash\r") fails with a "bad interpreter" error.
+* text=auto eol=lf
+
+# Shell and Python entry points — stated explicitly so their line endings stay
+# correct even if text=auto ever misdetects them.
+install.sh  text eol=lf
+snitch      text eol=lf
+*.sh        text eol=lf
+*.py        text eol=lf
+
+# Packet captures and other binaries must never be line-ending converted.
+*.pcap    binary
+*.pcapng  binary
+*.gz      binary
+*.zip     binary
+*.png     binary
+*.jpg     binary
+*.ico     binary
