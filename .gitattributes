@@ -13,6 +13,11 @@ snitch      text eol=lf
 *.sh        text eol=lf
 *.py        text eol=lf
 
+# This fixture carries deliberate encoding damage (a latin-1 byte and a raw
+# 0xFF) so the loader's recovery path has something real to recover from.
+# Marking it binary keeps any normalisation from quietly repairing the test.
+tests/samples/malformed/latin1_bytes.ndjson binary
+
 # Packet captures and other binaries must never be line-ending converted.
 *.pcap    binary
 *.pcapng  binary

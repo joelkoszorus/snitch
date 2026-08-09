@@ -189,3 +189,54 @@ def test_absent_fields_are_none():
 
 def test_raw_event_is_preserved():
     assert normalize(NATIVE)["_raw"] is NATIVE
+
+
+# --- List-indexed paths -------------------------------------------------------
+# Suricata puts several fields behind a list. _get used to abandon the walk as
+# soon as the cursor stopped being a dict, so every one of these read as None.
+
+def test_alert_embedded_dns_query_list_is_read():
+    n = normalize({
+        "event_type": "alert",
+        "dns": {"query": [{"rrname": "dga.example", "rrtype": "A"}]},
+    })
+    assert n["dns_query_name"] == "dga.example"
+    assert n["dns_query_type"] == "A"
+
+
+def test_dns_event_queries_list_is_read():
+    n = normalize({
+        "event_type": "dns",
+        "dns": {"version": 3, "type": "answer", "rcode": "NXDOMAIN",
+                "queries": [{"rrname": "queries.example", "rrtype": "AAAA"}]},
+    })
+    assert n["dns_query_name"] == "queries.example"
+    assert n["dns_query_type"] == "AAAA"
+    assert n["dns_rcode"] == "NXDOMAIN"
+
+
+def test_legacy_top_level_rrname_is_read():
+    n = normalize({"event_type": "dns",
+                   "dns": {"type": "query", "rrname": "legacy.example", "rrtype": "TXT"}})
+    assert n["dns_query_name"] == "legacy.example"
+
+
+def test_query_list_wins_over_legacy_field():
+    """Both shapes present: the more specific list is the one Suricata means."""
+    n = normalize({
+        "event_type": "alert",
+        "dns": {"rrname": "legacy.example",
+                "query": [{"rrname": "preferred.example", "rrtype": "A"}]},
+    })
+    assert n["dns_query_name"] == "preferred.example"
+
+
+def test_empty_and_short_lists_do_not_raise():
+    for dns in ({"query": []}, {"queries": []}, {"query": "not-a-list"}):
+        assert normalize({"event_type": "dns", "dns": dns})["dns_query_name"] is None
+
+
+def test_list_index_does_not_swallow_dict_lookups():
+    """A key that happens to be numeric still works on a dict."""
+    n = normalize({"event_type": "dns", "dns": {"query": {"0": {"rrname": "odd.example"}}}})
+    assert n["dns_query_name"] == "odd.example"

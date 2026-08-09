@@ -1,0 +1,3 @@
+<134>Mar 12 05:00:01 sensor01 suricata[912]: log rotation complete
+{"timestamp":"2026-03-12T05:04:11.000000+0000","event_type":"alert","src_ip":"185.220.101.47","src_port":40004,"dest_ip":"10.20.5.10","dest_port":443,"proto":"TCP","community_id":"1:malformed0004xxxxxxx=","alert":{"signature_id":2000004,"signature":"ET SCAN After Syslog Preamble One","category":"Misc Attack","severity":2}}
+{"timestamp":"2026-03-12T05:05:11.000000+0000","event_type":"alert","src_ip":"185.220.101.47","src_port":40005,"dest_ip":"10.20.5.10","dest_port":443,"proto":"TCP","community_id":"1:malformed0005xxxxxxx=","alert":{"signature_id":2000005,"signature":"ET SCAN After Syslog Preamble Two","category":"Misc Attack","severity":2}}

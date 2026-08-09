@@ -1,11 +1,40 @@
-"""Collapse repeated alerts into one row per signature/source/destination.
+"""Collapse repeated events into one row per signature/source/destination.
 
 A live eve.json is dominated by the same scanner tripping the same rule
 hundreds of times. Summarising turns that into a line with a count and a time
 window, which is the difference between a readable triage view and a wall of
 duplicates.
+
+Only alerts carry a signature. For the other event types the most identifying
+field stands in for one, so that summarising 5,000 DNS lookups gives a row per
+domain rather than collapsing the lot into a single meaningless line.
 """
 from snitch.timeutil import parse_timestamp
+
+# The field that best identifies an event of each non-alert type, most
+# specific first.
+_DESCRIPTOR_FIELDS = {
+    "dns":      ("dns_query_name",),
+    "http":     ("http_hostname",),
+    "tls":      ("tls_sni", "tls_subject"),
+    "fileinfo": ("fileinfo_filename",),
+    "anomaly":  ("anomaly_event",),
+    "flow":     ("app_proto", "proto"),
+}
+
+
+def _descriptor(norm: dict) -> str | None:
+    """What this event should be grouped and labelled by."""
+    signature = norm.get("alert_signature")
+    if signature:
+        return signature
+
+    event_type = norm.get("event_type")
+    for field in _DESCRIPTOR_FIELDS.get(event_type, ()):
+        value = norm.get(field)
+        if value:
+            return f"{event_type}: {value}"
+    return event_type
 
 # Column order for every renderer that consumes summary rows.
 COLUMNS = [
@@ -42,7 +71,7 @@ def _sort_key(row: dict):
 
 
 def summarize(normalized_events) -> list[dict]:
-    """Aggregate normalized alert events into sorted summary rows.
+    """Aggregate normalized events of any type into sorted summary rows.
 
     Memory is bounded by the number of distinct groups rather than the number
     of events, so this stays usable on an arbitrarily large log.
@@ -50,9 +79,10 @@ def summarize(normalized_events) -> list[dict]:
     groups: dict[tuple, dict] = {}
 
     for norm in normalized_events:
+        descriptor = _descriptor(norm)
         key = (
             norm.get("alert_signature_id"),
-            norm.get("alert_signature"),
+            descriptor,
             norm.get("src_ip"),
             norm.get("dest_ip"),
         )
@@ -63,7 +93,7 @@ def summarize(normalized_events) -> list[dict]:
                 "Count": 0,
                 "Severity": norm.get("alert_severity"),
                 "Signature ID": norm.get("alert_signature_id"),
-                "Signature": norm.get("alert_signature"),
+                "Signature": descriptor,
                 "Source IP": norm.get("src_ip"),
                 "Destination IP": norm.get("dest_ip"),
                 "First Seen": timestamp,

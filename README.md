@@ -23,17 +23,34 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - Time observed, network direction, the full 5-tuple, and application protocol
   - Flow byte counts in each direction - useful for spotting exfil and beaconing
 - Extract **IOCs** where available (missing fields are silently skipped):
-  - Suspicious IP - context-aware: source for inbound, destination for outbound; inferred from RFC1918 ranges when direction is absent
+  - Suspicious IP - context-aware: source for inbound, destination for outbound; inferred from RFC1918 ranges when direction is absent. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
   - Protocol string (TLS SNI, DNS query name, HTTP hostname, or transport protocol)
   - URL path
   - HTTP User-Agent
   - GeoIP country and city (recovered from Elasticsearch enrichment fields when not present in native EVE)
   - Community ID - the correlation key for pivoting into Zeek, Arkime, or Elastic
+- Extract **beyond alerts** with `--type`, each event type getting the fields
+  and indicators that actually matter for it:
+  - `dns` - query name and type, response code, resolved addresses, and an
+    NXDOMAIN flag that makes a DGA burst visible under `--summary`. The
+    querying host and the resolver are named separately, so the resolver never
+    lands in a blocklist
+  - `http` - request line, status, content type, User-Agent, and whether the
+    probe was actually served
+  - `tls` - SNI, version, certificate subject and issuer, and the JA3/JA3S
+    fingerprints that survive domain and address rotation
+  - `flow` - state, age, packet and byte counts, and an egress ratio that
+    calls out lopsided outbound transfers
+  - `fileinfo` - file name, magic, size, and the MD5/SHA256 hashes
+  - `anomaly` - decoder, stream, and application-layer parser events
 - Accepts native Suricata EVE NDJSON **and** Elasticsearch/Kibana export format
 - Handles single events or multi-event JSON arrays — paste directly from Kibana
 - Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory
+- Survives damaged input: truncated lines, a syslog preamble, a UTF-8 BOM, or a
+  corrupt byte in a rotated log all produce a warning and the events that could
+  still be read
 - Output as text, JSON, Markdown, or CSV
-- **`--summary`** collapses repeated alerts into one row per signature/source/destination with a count and time window
+- **`--summary`** collapses repeated events into one row per signature/source/destination with a count and time window. Events with no signature are grouped by their most identifying field instead, so summarising DNS gives a row per domain
 - Filter by signature keyword, severity, time window, or event count
 
 ---
@@ -114,6 +131,14 @@ snitch eve.json --format markdown
 snitch eve.json --format csv > iocs.csv
 ```
 
+Look at something other than alerts. Spot a DGA burst by the domains that never
+resolved, or pull the JA3 fingerprints out of a beacon:
+
+```bash
+snitch eve.json --type dns --summary
+snitch eve.json --type tls --format csv > ja3.csv
+```
+
 ---
 
 ## Input Format Compatibility
@@ -132,11 +157,26 @@ needed. Note that `--format json` and `--format csv` also hold their records in 
 a JSON array has to be closed and a CSV header has to cover every column - reach for
 `--summary` or `--limit` when working against a very large log.
 
+A UTF-8 BOM is stripped transparently, and a byte that is not valid UTF-8 is replaced rather
+than aborting the run. Lines that do not parse are reported on stderr and skipped, so a log
+still being written to, or one whose first line is a syslog preamble, yields every event that
+survived. Detection of a pretty-printed object applies only below 64 MB, because a truncated
+write at the head of a production log looks identical and must not turn a streaming read into
+a whole-file one.
+
 ---
 
 ## Output
 
+Every block below is real output, and the command above it reproduces it against a file in
+[tests/samples/](tests/samples/). Nothing here is illustrative. The two summary blocks show
+the first rows of a longer table; every other block is complete.
+
 ### Text (default)
+
+```bash
+snitch tests/samples/kibana/alert1.json
+```
 
 ```text
 ------------------------------------------------------------
@@ -175,69 +215,206 @@ IOCs
 ------------------------------------------------------------
 ```
 
-Fields with no value in the source event are omitted, so a sparse alert stays short.
+Fields with no value in the source event are omitted, so a sparse alert stays short. The
+Protocol String here is a bare address because that request carried an IP in its Host header,
+which is itself worth noticing.
+
+### Other event types (`--type`)
+
+Each event type gets the fields that matter for it rather than a generic dump. A TLS record
+carries no payload, so the handshake is the whole story: the SNI names the destination and the
+JA3/JA3S pair fingerprints the client and server stacks, which is what survives when a C2
+rotates its domains and addresses.
+
+```bash
+snitch tests/samples/eve/tls_beacon.ndjson --type tls --limit 1
+```
+
+```text
+------------------------------------------------------------
+[tls]  2026-03-11T07:20:20.223400+0000
+------------------------------------------------------------
+KEY DETAILS
+  SNI:                   cdn-update.evil.invalid
+  TLS Version:           TLS 1.2
+  Subject:               CN=cdn-update.evil.invalid
+  Issuer:                C=US, O=Let's Encrypt, CN=R3
+  JA3:                   72a589da586844d7f0818ce684948eea
+  JA3S:                  f4febc55ea12b31ae17cfb7e614afda8
+  Time Observed:         2026-03-11T07:20:20.223400+0000
+  Network Direction:     Outbound -> Client
+  Source IP:             10.20.5.31
+  Source Port:           49000
+  Destination IP:        185.220.101.47
+  Destination Port:      443
+  Protocol:              TCP
+  App Protocol:          tls
+
+IOCs
+  Suspicious IP:         185.220.101.47
+  Domain:                cdn-update.evil.invalid
+  JA3 Hash:              72a589da586844d7f0818ce684948eea
+  JA3S Hash:             f4febc55ea12b31ae17cfb7e614afda8
+  TLS Subject:           CN=cdn-update.evil.invalid
+  Community ID:          1:synthEVE0200xxxxxxxx=
+------------------------------------------------------------
+```
+
+Note the Suspicious IP. Direction was not recorded on this event, so it was inferred from the
+address ranges: an internal host reaching a public one is outbound, which makes the
+destination the indicator rather than the victim.
 
 ### Summary (`--summary`)
 
-```text
-Count  Severity  Signature ID  Signature                                                                   Source IP        Destination IP  First Seen                       Last Seen
------  --------  ------------  --------------------------------------------------------------------------  ---------------  --------------  -------------------------------  -------------------------------
-47     1         2034125       ET EXPLOIT Apache HTTP Server 2.4.49 - Path Traversal Attempt (CVE-2021-41773) M2  165.245.168.176  10.62.0.12      2026-03-10T04:07:43.014112+0000  2026-03-10T04:19:02.771233+0000
-3      2         2402000       ET DROP Dshield Block Listed Source group 1                                 65.49.1.18       10.0.0.88       2026-03-11T00:49:17.014328+0000  2026-03-11T00:51:44.288910+0000
+```bash
+snitch tests/samples/real/honeypot-2018-eve.ndjson --summary
 ```
 
-Rows are ordered by count, then by severity. `--summary` works with every `--format`.
+```text
+Count  Severity  Signature ID  Signature                                                                         Source IP        Destination IP  First Seen                  Last Seen
+-----  --------  ------------  --------------------------------------------------------------------------------  ---------------  --------------  --------------------------  --------------------------
+8      2         2010937       ET SCAN Suspicious inbound to mySQL port 3306                                     8.42.77.171      138.68.3.71     2019-01-02T03:50:09.097718  2019-01-02T05:21:25.403279
+8      2         2010939       ET SCAN Suspicious inbound to PostgreSQL port 5432                                8.42.77.171      138.68.3.71     2019-01-02T03:50:10.421359  2019-01-02T05:21:25.728179
+8      2         2010935       ET SCAN Suspicious inbound to MSSQL port 1433                                     8.42.77.171      138.68.3.71     2019-01-02T03:50:10.576769  2019-01-02T05:21:25.474474
+8      2         2010936       ET SCAN Suspicious inbound to Oracle SQL port 1521                                8.42.77.171      138.68.3.71     2019-01-02T03:50:10.585758  2019-01-02T05:21:25.637840
+7      2         2002911       ET SCAN Potential VNC Scan 5900-5920                                              8.42.77.171      138.68.3.71     2019-01-02T03:50:10.386108  2019-01-02T05:21:25.638407
+```
+
+Rows are ordered by count, then by severity. Grouping is per signature **and** source and
+destination, so one host sweeping a range collapses to a row per port while a blocklist rule
+tripped by a hundred different addresses stays a hundred rows, which is what tells you how
+broad the scanning was.
+
+Events with no signature are grouped by their most identifying field instead. Summarising DNS
+gives a row per domain, which is what makes a DGA burst legible: one host, eight names that
+never resolved.
+
+```bash
+snitch tests/samples/eve/dns_dga.ndjson --type dns --summary
+```
+
+```text
+Count  Severity  Signature ID  Signature                                         Source IP   Destination IP  First Seen                       Last Seen
+-----  --------  ------------  ------------------------------------------------  ----------  --------------  -------------------------------  -------------------------------
+1                              dns: kqjfhslwmxbvzt.example                       10.20.5.31  91.219.236.53   2026-03-11T04:00:00.000000+0000  2026-03-11T04:00:00.000000+0000
+1                              dns: wprnvdgkxlmzqb.example                       10.20.5.31  91.219.236.53   2026-03-11T04:01:07.001117+0000  2026-03-11T04:01:07.001117+0000
+1                              dns: zdmxctprlkwvnh.example                       10.20.5.31  91.219.236.53   2026-03-11T04:02:14.002234+0000  2026-03-11T04:02:14.002234+0000
+1                              dns: bhqvzmxkdlwrtp.example                       10.20.5.31  91.219.236.53   2026-03-11T04:03:21.003351+0000  2026-03-11T04:03:21.003351+0000
+1                              dns: nrwxkqdzhmvlbp.example                       10.20.5.31  91.219.236.53   2026-03-11T04:04:28.004468+0000  2026-03-11T04:04:28.004468+0000
+```
+
+`--summary` works with every `--format`.
 
 ### JSON (`--format json`)
+
+```bash
+snitch tests/samples/eve/fileinfo_dropper.ndjson --type fileinfo --limit 1 --format json
+```
 
 ```json
 [
   {
-    "event_type": "alert",
-    "timestamp": "2026-03-10T04:07:43.014112+0000",
+    "event_type": "fileinfo",
+    "timestamp": "2026-03-11T10:40:40.446800+0000",
     "key_details": {
-      "Alert Signature": "ET EXPLOIT Apache HTTP Server 2.4.49 - Path Traversal Attempt (CVE-2021-41773) M2",
-      "Category": "Attempted Administrator Privilege Gain",
-      "Severity": 1,
-      "Rule Severity": "Major",
-      "Confidence": "High",
-      "Known Exploited": "Yes (CISA KEV)",
-      "CVE": "CVE-2021-41773",
-      "MITRE Tactic": "Discovery (TA0007)",
-      "MITRE Technique": "File And Directory Discovery (T1083)",
-      "Attack Target": null,
-      "Affected Product": "Apache HTTP server",
-      "Time Observed": "2026-03-10T04:07:43.014112+0000",
+      "File Name": "/uploads/invoice_2026.doc.exe",
+      "File Magic": "PE32 executable (GUI) Intel 80386, for MS Windows",
+      "File Size": 486400,
+      "Transfer State": "CLOSED",
+      "Stored": "Yes",
+      "MD5": "d41d8cd98f00b204e9800998ecf8427e",
+      "SHA256": "9f2b4c1d7e8a3f5b6c0d2e4a8b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b3c",
+      "Time Observed": "2026-03-11T10:40:40.446800+0000",
       "Network Direction": "Inbound -> Server",
-      "Source IP": "165.245.168.176",
-      "Source Port": 37214,
-      "Destination IP": "10.62.0.12",
+      "Source IP": "185.220.101.60",
+      "Source Port": 45300,
+      "Destination IP": "10.20.5.10",
       "Destination Port": 80,
       "Protocol": "TCP",
-      "App Protocol": "http",
-      "Bytes To Server": 1200,
-      "Bytes To Client": 1102
+      "App Protocol": "http"
     },
     "iocs": {
-      "Suspicious IP": "165.245.168.176",
-      "Protocol String": "107.0.29.102",
-      "URL Path": "/cgi-bin/.%2e/.%2e/.%2e/.%2e/.%2e/.%2e/.%2e/.%2e/.%2e/.%2e/bin/sh",
-      "User-Agent": "libredtail-http",
-      "GeoIP Country": "United States",
-      "Community ID": "1:LFC0bubXGpyYMMoe/rlRznSwOZI="
+      "Suspicious IP": "185.220.101.60",
+      "File Name": "/uploads/invoice_2026.doc.exe",
+      "MD5": "d41d8cd98f00b204e9800998ecf8427e",
+      "SHA256": "9f2b4c1d7e8a3f5b6c0d2e4a8b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b3c",
+      "Domain": "intranet.corp.example",
+      "URL Path": "/uploads/invoice_2026.doc.exe",
+      "Community ID": "1:synthEVE0400xxxxxxxx="
     }
   }
 ]
 ```
 
 Unlike the text output, JSON keeps `null` for absent Key Details so consumers see a stable
-schema. IOCs still omit missing fields entirely.
+schema. IOCs still omit missing fields entirely. `fileinfo` is the one event type that yields
+a hash, which is the indicator that travels furthest: it can be searched in threat intel and
+on the endpoint long after the addresses have gone stale.
 
-### Markdown (`--format markdown`) and CSV (`--format csv`)
+### Markdown (`--format markdown`)
 
-Markdown emits a per-event section with Key Details and IOC tables, ready to paste into a
-ticket. CSV emits one row per event with a stable header covering every field seen, which
-suits a spreadsheet of indicators.
+A per-event section with Key Details and IOC tables, ready to paste into a ticket. Output is
+ASCII only, so it survives any ticketing system.
+
+```bash
+snitch tests/samples/eve/dns_dga.ndjson --type dns --limit 1 --format markdown
+```
+
+```markdown
+### Event - `dns` @ 2026-03-11T04:00:00.000000+0000
+**Key Details**
+
+| Field | Value |
+| --- | --- |
+| Query Name | kqjfhslwmxbvzt.example |
+| Query Type | A |
+| Response Code | NXDOMAIN |
+| Unresolved | Yes (NXDOMAIN) |
+| Querying Host | 10.20.5.31 |
+| DNS Server | 91.219.236.53 |
+| Time Observed | 2026-03-11T04:00:00.000000+0000 |
+| Network Direction | Outbound -> Client |
+| Source IP | 10.20.5.31 |
+| Source Port | 51000 |
+| Destination IP | 91.219.236.53 |
+| Destination Port | 53 |
+| Protocol | UDP |
+| App Protocol | dns |
+
+**IOCs**
+
+| Indicator | Value |
+| --- | --- |
+| Domain | kqjfhslwmxbvzt.example |
+| Querying Host | 10.20.5.31 |
+| Community ID | 1:synthEVE0000xxxxxxxx= |
+```
+
+Neither peer of a DNS lookup is an indicator by itself, so this is the one event type with no
+Suspicious IP. One end is a resolver and the other is the host that asked, and the roles are
+named outright: the domain is the indicator, and the Querying Host is the machine to go and
+look at. The same applies to an alert fired on a DNS query, where the resolver would otherwise
+take the indicator slot and the infected host would appear nowhere in the IOC list.
+
+### CSV (`--format csv`)
+
+One row per event, with a stable header covering every field seen across the whole run, which
+suits a spreadsheet of indicators. Columns absent from a given event are left empty rather
+than dropped.
+
+```bash
+snitch tests/samples/eve/flow_exfil.ndjson --type flow --limit 2 --format csv
+```
+
+```csv
+Event Type,Timestamp,Flow State,Close Reason,Age (s),Flow Start,Flow End,Packets To Server,Packets To Client,Bytes To Server,Bytes To Client,Total Bytes,Egress Ratio,Time Observed,Network Direction,Source IP,Source Port,Destination IP,Destination Port,Protocol,App Protocol,Suspicious IP,Community ID
+flow,2026-03-11T09:00:00.335100+0000,closed,timeout,191,2026-03-11T04:00:00.000000+0000,2026-03-11T04:03:11.000000+0000,14,18,1240,8820,10060,,2026-03-11T09:00:00.335100+0000,Outbound -> Client,10.20.5.31,55000,185.220.101.47,8443,TCP,,185.220.101.47,1:synthEVE0300xxxxxxxx=
+flow,2026-03-11T09:01:07.336217+0000,closed,timeout,192,2026-03-11T04:01:00.000000+0000,2026-03-11T04:04:11.000000+0000,11,15,980,6402,7382,,2026-03-11T09:01:07.336217+0000,Outbound -> Client,10.20.5.31,55001,185.220.101.47,443,TCP,tls,185.220.101.47,1:synthEVE0301xxxxxxxx=
+```
+
+Egress Ratio is empty on both rows above because these are ordinary sessions. It is only
+filled in once a flow pushes out enough to be worth asking about, which keeps a DNS query
+from being reported as a tenfold egress anomaly.
 
 ---
 
@@ -247,11 +424,11 @@ suits a spreadsheet of indicators.
 | --- | --- |
 | `FILE` | Path to EVE JSON log file. Omit to read from stdin. |
 | `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
-| `--type TYPE` | Filter by event type. Only `alert` is supported today - other EVE types are not yet extracted, so anything else is rejected rather than silently returning nothing. |
+| `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `ssh`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring (case-insensitive) |
-| `--severity N` | Show only events at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. |
+| `--severity N` | Show only events at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Only alerts carry a severity, so this filter excludes every other event type. |
 | `--since WHEN` | Show only events at or after `WHEN` - a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`) |
-| `--summary` | Collapse repeated alerts into one row per signature/source/destination, with a count and a first/last-seen window |
+| `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window |
 | `--limit N` | Show only the first N matching events |
 | `--no-iocs` | Suppress the IOCs section |
 | `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
@@ -274,24 +451,66 @@ snitch/
 │       ├── loader.py         # EVE JSON reader - streams NDJSON, handles ES and array formats
 │       ├── normalize.py      # field normalization across EVE variants
 │       ├── formatter.py      # text, JSON, Markdown, and CSV rendering
-│       ├── summary.py        # alert deduplication and aggregation
+│       ├── summary.py        # event deduplication and aggregation
 │       ├── timeutil.py       # timestamp parsing and --since resolution
 │       └── extractors/
-│           └── alert.py      # key details and IOC extraction for alert events
+│           ├── __init__.py   # registry mapping event_type to its extractor
+│           ├── _common.py    # direction inference and shared field helpers
+│           ├── alert.py      # key details and IOC extraction, per event type
+│           ├── anomaly.py
+│           ├── dns.py
+│           ├── fileinfo.py
+│           ├── flow.py
+│           ├── http.py
+│           └── tls.py
 ├── tests/
-│   ├── samples/              # suricata export samples for testing
+│   ├── samples/              # sample corpus - see tests/samples/README.md
+│   │   ├── kibana/           # elasticsearch/kibana exports
+│   │   ├── eve/              # synthesized native NDJSON, one file per event type
+│   │   ├── real/             # vendored honeypot capture (MIT, see PROVENANCE.md)
+│   │   ├── malformed/        # damaged and hostile input
+│   │   └── large/            # gzipped 5,000-event log for the memory tests
 │   ├── test_alert_extractor.py
 │   ├── test_cli.py
+│   ├── test_eve_samples.py   # every non-alert event type extracts and renders
 │   ├── test_formatter.py
 │   ├── test_loader.py
+│   ├── test_malformed.py     # damaged input degrades, never crashes
 │   ├── test_normalize.py
+│   ├── test_real_corpus.py   # the assumptions only real data breaks
 │   ├── test_samples.py       # every sample survives the full pipeline
+│   ├── test_scale.py         # memory stays flat as event count grows
 │   ├── test_summary.py
 │   └── test_timeutil.py
 ├── pyproject.toml
 ├── LICENSE
 └── README.md
 ```
+
+---
+
+## Sample Corpus
+
+`tests/samples/` is organised by the behavior each group of fixtures guards,
+rather than by where the data came from:
+
+| Directory | Holds | Guards |
+| --- | --- | --- |
+| `kibana/` | Elasticsearch/Kibana exports | The ES-hit unwrapping path and Logstash GeoIP enrichment |
+| `eve/` | Synthesized native NDJSON, one file per event type | The streaming loader and every extractor beyond `alert` |
+| `real/` | A genuine honeypot capture, vendored under MIT | The assumptions only real data breaks |
+| `malformed/` | Truncated, BOM-prefixed, and non-UTF-8 input | That damaged input degrades with a warning rather than a traceback |
+| `large/` | 5,000 alerts, gzipped | That memory stays flat as event count grows |
+
+The synthesized fixtures are written against the Suricata EVE JSON schema and
+exist to reach a specific code path. The real data is not shaped by anyone's
+idea of what the parser expects, which is why it keeps finding the things the
+synthesized fixtures miss: no `community_id`, no rule metadata, naive
+timestamps, and event types with no extractor.
+
+See [tests/samples/README.md](tests/samples/README.md) for the conventions, and
+[tests/samples/real/PROVENANCE.md](tests/samples/real/PROVENANCE.md) for the
+source and licence of the vendored capture.
 
 ---
 

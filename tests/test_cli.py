@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from snitch.cli import build_parser, main, use_color
+from snitch.extractors import EVENT_TYPES
 
-SAMPLE = str(Path(__file__).parent / "samples" / "alert1.json")
+SAMPLE = str(Path(__file__).parent / "samples" / "kibana" / "alert1.json")
 
 
 def run_cli(monkeypatch, capsys, *argv):
@@ -111,10 +112,16 @@ def test_parser_defaults():
     assert args.no_color is False
 
 
-def test_unsupported_event_type_is_rejected():
-    """Only alert is extracted today; a typo must fail loudly, not silently match nothing."""
+@pytest.mark.parametrize("event_type", EVENT_TYPES)
+def test_every_registered_event_type_is_accepted(event_type):
+    assert build_parser().parse_args(["--type", event_type]).event_type == event_type
+
+
+@pytest.mark.parametrize("event_type", ["stats", "netflow", "alerts", "DNS"])
+def test_unsupported_event_type_is_rejected(event_type):
+    """A type with no extractor must fail loudly, not silently match nothing."""
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["--type", "dns"])
+        build_parser().parse_args(["--type", event_type])
 
 
 # --- End-to-end runs ----------------------------------------------------------

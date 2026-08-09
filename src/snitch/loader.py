@@ -14,6 +14,18 @@ import sys
 from pathlib import Path
 from typing import Iterator
 
+# A pretty-printed event or a Kibana export is bounded by what a browser or an
+# editor produced. Past this size the file is a production log, and a single
+# unparseable line at the head must not turn a streaming read into a full slurp.
+MAX_BLOB_BYTES = 64 * 1024 * 1024
+
+# utf-8-sig transparently strips a UTF-8 BOM, which Windows editors and Excel
+# exports leave in front of otherwise valid JSON; without it the BOM lands in
+# the first token and nothing parses. errors="replace" keeps one corrupt byte
+# in a rotated log from aborting the whole run with a UnicodeDecodeError.
+ENCODING = "utf-8-sig"
+ERRORS = "replace"
+
 
 def _scalarize(value):
     """Unwrap Elasticsearch's single-element list values.
@@ -104,6 +116,11 @@ def _iter_parsed(raw) -> Iterator[dict]:
 def _iter_blob(content: str) -> Iterator[dict]:
     """Parse a string that may be a single JSON value or NDJSON (one object per line)."""
     content = content.strip()
+    # File reads strip the BOM via utf-8-sig, but stdin does not: PowerShell
+    # and several editors put one at the head of a pipe, and it would otherwise
+    # land in the first token and make only the first event unparseable.
+    if content.startswith("\ufeff"):
+        content = content[1:].lstrip()
     if not content:
         return
 
@@ -126,13 +143,18 @@ def _iter_blob(content: str) -> Iterator[dict]:
             print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
 
 
+def _read_blob(path: Path) -> Iterator[dict]:
+    """Read *path* whole and parse it. Used only for shapes that cannot stream."""
+    yield from _iter_blob(path.read_text(encoding=ENCODING, errors=ERRORS))
+
+
 def _first_non_space_char(path: Path) -> str:
     """Return the first non-whitespace character of *path*, or "" if there is none.
 
     Reads in small chunks so a multi-gigabyte file is never pulled into memory
     just to identify its shape.
     """
-    with path.open("r", encoding="utf-8") as handle:
+    with path.open("r", encoding=ENCODING, errors=ERRORS) as handle:
         while True:
             chunk = handle.read(1024)
             if not chunk:
@@ -153,10 +175,10 @@ def _iter_file(path: Path) -> Iterator[dict]:
     /var/log/suricata/eve.json of arbitrary size uses constant memory.
     """
     if _first_non_space_char(path) == "[":
-        yield from _iter_blob(path.read_text(encoding="utf-8"))
+        yield from _read_blob(path)
         return
 
-    with path.open("r", encoding="utf-8") as handle:
+    with path.open("r", encoding=ENCODING, errors=ERRORS) as handle:
         seen_content = False
         for lineno, line in enumerate(handle, 1):
             line = line.strip()
@@ -168,8 +190,12 @@ def _iter_file(path: Path) -> Iterator[dict]:
                 # A single pretty-printed object spans many lines, and none of
                 # them parse alone. Detect that on the first content line and
                 # re-read as one blob rather than warning once per line.
-                if not seen_content:
-                    yield from _iter_blob(path.read_text(encoding="utf-8"))
+                #
+                # Only for a file small enough to be one: a truncated write at
+                # the head of a multi-gigabyte eve.json looks identical here,
+                # and slurping that would defeat the whole streaming design.
+                if not seen_content and path.stat().st_size <= MAX_BLOB_BYTES:
+                    yield from _read_blob(path)
                     return
                 print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
                 seen_content = True

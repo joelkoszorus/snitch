@@ -1,8 +1,13 @@
-"""End-to-end regression net over the real Suricata exports in tests/samples/.
+﻿"""End-to-end regression net over the alert corpus in tests/samples/.
 
-These files are genuine Kibana exports, so they exercise shapes that hand-built
-fixtures do not. The point is that every one of them survives the full
-load -> normalize -> extract -> render pipeline without raising.
+Covers the genuine Kibana exports in kibana/ and the real capture slice in
+real/, which exercise shapes that hand-built fixtures do not. The point is that
+every one of them survives the full load -> normalize -> extract -> render
+pipeline without raising.
+
+malformed/ is excluded on purpose: those files exist to be rejected gracefully
+and have their own targeted tests in test_malformed.py. eve/ holds non-alert
+event types, which test_eve_samples.py covers.
 """
 from pathlib import Path
 
@@ -17,18 +22,52 @@ from snitch.normalize import normalize
 from snitch.summary import COLUMNS, summarize
 
 SAMPLE_DIR = Path(__file__).parent / "samples"
-SAMPLES = sorted(SAMPLE_DIR.glob("*.json"))
+ALERT_DIRS = ("kibana", "real")
+
+
+def collect(*subdirs, suffixes=(".json", ".ndjson")):
+    """Return every sample file under *subdirs*, sorted for stable test ids."""
+    found = []
+    for name in subdirs:
+        directory = SAMPLE_DIR / name
+        if not directory.is_dir():
+            continue
+        found.extend(p for p in directory.rglob("*") if p.suffix in suffixes)
+    return sorted(found)
+
+
+def sample_id(path):
+    """Test id that stays unambiguous once names repeat across subdirectories."""
+    return f"{path.parent.name}/{path.name}"
+
+
+SAMPLES = collect(*ALERT_DIRS)
+KIBANA_SAMPLES = collect("kibana")
 
 
 def _events(path):
-    return [normalize(raw) for raw in iter_events(str(path))]
+    """The alert events in *path*.
+
+    Real captures are mixed: the honeypot file also carries dns, ssh, http and
+    fileinfo records. This module is the alert regression net, so it reads the
+    alerts and leaves the other types to test_eve_samples.py.
+    """
+    return [
+        norm for norm in (normalize(raw) for raw in iter_events(str(path)))
+        if norm["event_type"] == "alert"
+    ]
 
 
 def test_sample_directory_is_populated():
     assert SAMPLES, "no sample files found - the regression net would be vacuous"
 
 
-@pytest.mark.parametrize("path", SAMPLES, ids=lambda p: p.name)
+def test_kibana_exports_survived_the_reorganisation():
+    """The ES-hit exports are the only fixtures for that loader path."""
+    assert len(KIBANA_SAMPLES) >= 12
+
+
+@pytest.mark.parametrize("path", SAMPLES, ids=sample_id)
 def test_sample_loads_and_extracts(path):
     events = _events(path)
     assert events, f"{path.name} produced no events"
@@ -40,7 +79,7 @@ def test_sample_loads_and_extracts(path):
         assert all(v is not None for v in result["iocs"].values())
 
 
-@pytest.mark.parametrize("path", SAMPLES, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", SAMPLES, ids=sample_id)
 def test_sample_renders_in_every_format(path):
     records = [
         {"event_type": n.get("event_type"), "timestamp": n.get("timestamp"), **extract(n)}
@@ -53,7 +92,7 @@ def test_sample_renders_in_every_format(path):
         render_text(1, "alert", r["timestamp"], r["key_details"], r["iocs"], color=False)
 
 
-@pytest.mark.parametrize("path", SAMPLES, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", SAMPLES, ids=sample_id)
 def test_sample_summarizes(path):
     rows = summarize(_events(path))
     assert rows
@@ -68,13 +107,25 @@ def _all_events():
         yield from _events(path)
 
 
+def _kibana_events():
+    for path in KIBANA_SAMPLES:
+        yield from _events(path)
+
+
 def test_enrichment_present_across_corpus():
-    """Guards against a normalize path silently breaking on real exports."""
-    details = [extract(n)["key_details"] for n in _all_events()]
-    iocs = [extract(n)["iocs"] for n in _all_events()]
+    """Guards against a normalize path silently breaking on real exports.
+
+    The "every event has it" assertions are scoped to the Kibana exports: they
+    all came off one modern sensor. Captures from older Suricata builds predate
+    community_id, so requiring it corpus-wide would punish adding real data.
+    """
+    details = [extract(n)["key_details"] for n in _kibana_events()]
+    iocs = [extract(n)["iocs"] for n in _kibana_events()]
 
     assert all(d["Signature ID"] for d in details), "signature_id is in every sample"
     assert all(i.get("Community ID") for i in iocs), "community_id is in every sample"
+
+    details = [extract(n)["key_details"] for n in _all_events()]
     assert any(d["Known Exploited"] for d in details), "CISA_KEV appears in the corpus"
     assert any(d["MITRE Technique"] for d in details), "MITRE mapping appears in the corpus"
     assert any(d["CVE"] for d in details), "CVE metadata appears in the corpus"

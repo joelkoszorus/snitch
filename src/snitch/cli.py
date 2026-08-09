@@ -1,4 +1,4 @@
-"""Command-line interface for snitch."""
+﻿"""Command-line interface for snitch."""
 import argparse
 import os
 import sys
@@ -8,6 +8,10 @@ from snitch import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # Imported here rather than at module scope to keep importing snitch.cli
+    # cheap; pulling in the registry loads every extractor module.
+    from snitch.extractors import EVENT_TYPES
+
     parser = argparse.ArgumentParser(
         prog="snitch",
         description="Extract key details and IOCs from Suricata EVE JSON logs.",
@@ -27,10 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--type",
         dest="event_type",
-        choices=["alert"],
+        choices=EVENT_TYPES,
         default="alert",
-        help="Filter by event type (default: alert). Only alert events are "
-             "supported today; other EVE types are not yet extracted.",
+        help="Filter by event type (default: alert). Choices: "
+             + ", ".join(EVENT_TYPES),
     )
     parser.add_argument(
         "--sig",
@@ -99,7 +103,7 @@ def main() -> None:
     from snitch import summary as summary_mod
     from snitch.loader import iter_events
     from snitch.normalize import normalize
-    from snitch.extractors.alert import extract as extract_alert
+    from snitch.extractors import get as get_extractor
     from snitch.formatter import (
         flatten_record, render_csv, render_json, render_markdown,
         render_table_markdown, render_table_text, render_text,
@@ -125,6 +129,9 @@ def main() -> None:
     color = use_color(args.no_color, sys.stdout)
     show_iocs = not args.no_iocs
     target_type = args.event_type
+    # argparse has already restricted --type to the registry's keys, so this
+    # always resolves; looking it up once keeps it out of the per-event loop.
+    extract = get_extractor(target_type)
 
     def matching():
         """Yield each normalized event passing the active filters."""
@@ -181,7 +188,7 @@ def main() -> None:
             records.append({
                 "event_type": norm.get("event_type"),
                 "timestamp":  norm.get("timestamp"),
-                **extract_alert(norm),
+                **extract(norm),
             })
         if records:
             if args.format == "json":
@@ -214,7 +221,7 @@ def main() -> None:
         pending = None
         for norm in matching():
             count += 1
-            result = extract_alert(norm)
+            result = extract(norm)
             if count == 1:
                 pending = (norm, result)
                 continue

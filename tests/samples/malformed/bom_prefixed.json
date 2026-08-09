@@ -1,0 +1,18 @@
+﻿[
+ {
+  "timestamp": "2026-03-12T05:09:11.000000+0000",
+  "event_type": "alert",
+  "src_ip": "185.220.101.47",
+  "src_port": 40009,
+  "dest_ip": "10.20.5.10",
+  "dest_port": 443,
+  "proto": "TCP",
+  "community_id": "1:malformed0009xxxxxxx=",
+  "alert": {
+   "signature_id": 2000009,
+   "signature": "ET SCAN BOM Prefixed",
+   "category": "Misc Attack",
+   "severity": 2
+  }
+ }
+]
