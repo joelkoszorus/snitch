@@ -8,6 +8,21 @@ from pathlib import Path
 from snitch import __version__
 
 
+def _positive_int(text: str) -> int:
+    """argparse type for --limit: a count of events, so at least 1.
+
+    0 or a negative number would otherwise reach the filter loop and end in a
+    "No matching events" that blames the log rather than the flag.
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     # Imported here rather than at module scope to keep importing snitch.cli
     # cheap; pulling in the registry loads every extractor module.
@@ -41,11 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sig",
         metavar="PATTERN",
-        help="Filter alerts by signature substring (case-insensitive)",
+        help="Filter alerts by signature substring (case-insensitive). "
+             "Only alerts carry a signature, so this needs --type alert.",
     )
     parser.add_argument(
         "--limit",
-        type=int,
+        type=_positive_int,
         metavar="N",
         help="Show only the first N matching events",
     )
@@ -132,6 +148,11 @@ def _run() -> None:
     args = parser.parse_args()
     if args.file == "-":
         args.file = None
+    # Only alerts carry a signature, so with any other --type the filter could
+    # only ever match nothing. Say so rather than report an empty log.
+    if args.sig is not None and args.event_type != "alert":
+        parser.error(f"--sig matches alert signatures and cannot be used with "
+                     f"--type {args.event_type}")
 
     from snitch import summary as summary_mod
     from snitch.loader import iter_events

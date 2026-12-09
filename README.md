@@ -446,16 +446,16 @@ from being reported as a tenfold egress anomaly.
 | `FILE` | Path to EVE JSON log file, plain or gzip-compressed. Omit it, or give `-`, to read from stdin. |
 | `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
 | `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
-| `--sig PATTERN` | Filter alerts by signature substring (case-insensitive) |
+| `--sig PATTERN` | Filter alerts by signature substring (case-insensitive). Only alerts carry a signature, so combining it with any other `--type` is a usage error. |
 | `--severity N` | Show only events at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Only alerts carry a severity, so this filter excludes every other event type. |
 | `--since WHEN` | Show only events at or after `WHEN` - a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`) |
 | `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window |
-| `--limit N` | Show only the first N matching events |
+| `--limit N` | Show only the first N matching events. N must be at least 1. |
 | `--no-iocs` | Suppress the IOCs section |
 | `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
 
 Exit codes: `0` on success, `1` when no events match or the file is missing, `2` on a usage
-error such as an unparseable `--since`. A reader that closes the pipe early, as `head` does,
+error such as an unparseable `--since`, a `--limit` below 1, or `--sig` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
 still counts as success, and Ctrl+C exits with `130`.
 
 ---

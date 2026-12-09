@@ -318,3 +318,42 @@ def test_type_ssh_runs_end_to_end(monkeypatch, capsys):
     assert code == 0
     assert len(records) == 8
     assert {r["event_type"] for r in records} == {"ssh"}
+
+
+# --- Flag validation ----------------------------------------------------------
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_limit_below_one_is_a_usage_error(monkeypatch, capsys, value):
+    """Used to fall through to "No matching events" and exit 1, blaming the log."""
+    code, out, err = run_cli(monkeypatch, capsys, SAMPLE, "--limit", value)
+    assert code == 2
+    assert out == ""
+    assert "--limit: must be at least 1" in err
+
+
+def test_limit_must_be_a_number(monkeypatch, capsys):
+    code, _, err = run_cli(monkeypatch, capsys, SAMPLE, "--limit", "ten")
+    assert code == 2
+    assert "invalid int value" in err
+
+
+def test_limit_of_one_is_accepted(monkeypatch, capsys, many_events):
+    code, out, _ = run_cli(monkeypatch, capsys, many_events, "--limit", "1", "--format", "json")
+    assert code == 0
+    assert len(json.loads(out)) == 1
+
+
+@pytest.mark.parametrize("event_type", ["dns", "ssh", "flow"])
+def test_sig_with_a_non_alert_type_is_a_usage_error(monkeypatch, capsys, event_type):
+    """Only alerts carry a signature, so this could only ever match nothing."""
+    code, out, err = run_cli(monkeypatch, capsys, SAMPLE, "--type", event_type, "--sig", "ET")
+    assert code == 2
+    assert out == ""
+    assert f"cannot be used with --type {event_type}" in err
+
+
+def test_sig_with_an_explicit_alert_type_still_filters(monkeypatch, capsys, many_events):
+    code, out, _ = run_cli(monkeypatch, capsys, many_events, "--type", "alert",
+                           "--sig", "et test repeated", "--format", "json")
+    assert code == 0
+    assert len(json.loads(out)) == 4
