@@ -1,6 +1,10 @@
 """Tests for EVE JSON loading across the supported input shapes."""
+import gzip
+import io
 import json
+import sys
 
+from snitch import loader
 from snitch.loader import iter_events
 
 NATIVE = {
@@ -189,3 +193,135 @@ def test_stdin_reads_whole_blob(monkeypatch):
     stream.isatty = lambda: False
     monkeypatch.setattr("sys.stdin", stream)
     assert len(list(iter_events(None))) == 2
+
+
+# --- gzip ---------------------------------------------------------------------
+
+def _write_gz(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_bytes(gzip.compress(text.encode("utf-8")))
+    return str(path)
+
+
+def test_gzipped_ndjson_streams_every_line(tmp_path):
+    body = "\n".join(json.dumps(NATIVE) for _ in range(3))
+    events = list(iter_events(_write_gz(tmp_path, "eve.json.1.gz", body)))
+    assert len(events) == 3
+    assert events[0]["alert"]["signature"] == "ET TEST One"
+
+
+def test_gzip_is_detected_by_content_not_name(tmp_path):
+    """A rotated log renamed to .json is still compressed."""
+    body = "\n".join(json.dumps(NATIVE) for _ in range(2))
+    assert len(list(iter_events(_write_gz(tmp_path, "eve.json", body)))) == 2
+
+
+def test_gzipped_json_array_and_pretty_object(tmp_path, capsys):
+    assert len(list(iter_events(_write_gz(tmp_path, "a.gz", json.dumps([NATIVE, NATIVE]))))) == 2
+    assert len(list(iter_events(_write_gz(tmp_path, "p.gz", json.dumps(NATIVE, indent=2))))) == 1
+    assert "Warning" not in capsys.readouterr().err
+
+
+def test_truncated_gzip_keeps_every_complete_event(tmp_path, capsys):
+    """An interrupted compression still holds everything before the cut."""
+    body = "\n".join(json.dumps({**NATIVE, "flow_id": i}) for i in range(2000)) + "\n"
+    whole = gzip.compress(body.encode("utf-8"))
+    path = tmp_path / "cut.gz"
+    path.write_bytes(whole[: len(whole) // 2])
+
+    events = list(iter_events(str(path)))
+
+    assert 0 < len(events) < 2000
+    # Nothing in the middle went missing: the survivors are a clean prefix.
+    assert [e["flow_id"] for e in events] == list(range(len(events)))
+    assert "truncated or corrupt" in capsys.readouterr().err
+
+
+# --- stdin --------------------------------------------------------------------
+
+class _OpenPipe:
+    """A text pipe whose writer is still running: reading past *lines* fails.
+
+    It has no .buffer, so the loader reads it as text, and anything that tries
+    to drain it before yielding (as a whole-stdin read would) trips the alarm.
+    """
+
+    def __init__(self, lines):
+        self._lines = iter(lines)
+
+    def isatty(self):
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._lines)
+        except StopIteration:
+            raise AssertionError("stdin was read past the event asked for") from None
+
+    def read(self, *args):
+        raise AssertionError("stdin was read whole instead of streamed")
+
+
+def _binary_stdin(data: bytes):
+    """A stdin with a real binary buffer, as a pipe has."""
+    return io.TextIOWrapper(io.BufferedReader(io.BytesIO(data)), encoding="utf-8")
+
+
+def test_piped_stdin_streams_instead_of_reading_whole(monkeypatch):
+    """`tail -f eve.json | snitch` has to yield before the pipe ever closes."""
+    monkeypatch.setattr(sys, "stdin", _OpenPipe([json.dumps(NATIVE) + "\n"] * 2))
+    events = iter_events(None)
+    assert next(events)["alert"]["signature"] == "ET TEST One"
+    assert next(events)["alert"]["signature"] == "ET TEST One"
+
+
+def test_pretty_printed_object_on_stdin_is_read_whole(monkeypatch, capsys):
+    stream = io.StringIO(json.dumps(NATIVE, indent=2))
+    stream.isatty = lambda: False
+    monkeypatch.setattr(sys, "stdin", stream)
+    assert len(list(iter_events(None))) == 1
+    assert "Warning" not in capsys.readouterr().err
+
+
+def test_bad_first_line_on_a_big_pipe_keeps_streaming(monkeypatch, capsys):
+    """Past the blob ceiling a damaged head is a log, not a paste: warn and go on."""
+    monkeypatch.setattr(loader, "MAX_BLOB_BYTES", 10)
+    lines = ["<13>Mar 10 suricata: preamble\n"] + [json.dumps(NATIVE) + "\n"] * 3
+    stream = io.StringIO("".join(lines))
+    stream.isatty = lambda: False
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    assert len(list(iter_events(None))) == 3
+    assert "line 1" in capsys.readouterr().err
+
+
+def test_gzip_arriving_on_stdin_is_decompressed(monkeypatch):
+    """`cat eve.json.1.gz | snitch` works without a zcat in front."""
+    body = "\n".join(json.dumps(NATIVE) for _ in range(3))
+    monkeypatch.setattr(sys, "stdin", _binary_stdin(gzip.compress(body.encode("utf-8"))))
+    assert len(list(iter_events(None))) == 3
+
+
+def test_piped_stdin_gets_the_file_decoding_rules(monkeypatch):
+    """A BOM is stripped and a corrupt byte is replaced, as for a file."""
+    data = b"\xef\xbb\xbf" + json.dumps(NATIVE).encode() + b"\n" + b'{"bad": "\xff"}\n'
+    monkeypatch.setattr(sys, "stdin", _binary_stdin(data))
+    events = list(iter_events(None))
+    assert events[0]["alert"]["signature"] == "ET TEST One"
+    assert events[1]["bad"] == "\ufffd"
+
+
+def test_stopping_early_leaves_stdin_open(monkeypatch):
+    """--limit closes the loader part-way through; sys.stdin must survive it."""
+    body = "\n".join(json.dumps(NATIVE) for _ in range(3))
+    stdin = _binary_stdin(gzip.compress(body.encode("utf-8")))
+    monkeypatch.setattr(sys, "stdin", stdin)
+
+    events = iter_events(None)
+    next(events)
+    events.close()
+
+    assert not stdin.buffer.closed

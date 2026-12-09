@@ -1,5 +1,6 @@
 ﻿"""Command-line interface for snitch."""
 import argparse
+import errno
 import os
 import sys
 from pathlib import Path
@@ -20,7 +21,8 @@ def build_parser() -> argparse.ArgumentParser:
         "file",
         nargs="?",
         metavar="FILE",
-        help="EVE JSON log file. Omit to read from stdin.",
+        help="EVE JSON log file, optionally gzip-compressed. Omit, or give -, "
+             "to read from stdin.",
     )
     parser.add_argument(
         "--format",
@@ -96,9 +98,40 @@ def use_color(no_color_flag: bool, stream) -> bool:
     return bool(getattr(stream, "isatty", lambda: False)())
 
 
+def _reader_went_away(exc: OSError) -> bool:
+    """True when *exc* means stdout's reader closed the pipe.
+
+    POSIX says so with EPIPE. A native Windows pipe says EINVAL instead, which
+    is what `snitch eve.json | Select-Object -First 5` produces.
+    """
+    if isinstance(exc, BrokenPipeError):
+        return True
+    return os.name == "nt" and exc.errno == errno.EINVAL
+
+
 def main() -> None:
+    try:
+        _run()
+    except OSError as exc:
+        if not _reader_went_away(exc):
+            raise
+        # The reader went away, as `snitch eve.json | head` does on purpose.
+        # Point stdout at devnull so the interpreter's final flush cannot raise
+        # a second time, and exit as a successful run: the reader got what it
+        # asked for.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        sys.exit(0)
+    except KeyboardInterrupt:
+        # Ctrl+C is how a piped `tail -f` is stopped; it is not a crash.
+        sys.exit(130)
+
+
+def _run() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.file == "-":
+        args.file = None
 
     from snitch import summary as summary_mod
     from snitch.loader import iter_events

@@ -2,6 +2,8 @@
 import csv
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -246,3 +248,64 @@ def test_stdin_is_used_when_no_file(monkeypatch, capsys, many_events):
     monkeypatch.setattr(sys, "stdin", stream)
     _, out, _ = run_cli(monkeypatch, capsys, "--format", "json")
     assert len(json.loads(out)) == 6
+
+
+def test_dash_reads_stdin(monkeypatch, capsys, many_events):
+    stream = io.StringIO(Path(many_events).read_text(encoding="utf-8"))
+    stream.isatty = lambda: False
+    monkeypatch.setattr(sys, "stdin", stream)
+    code, out, _ = run_cli(monkeypatch, capsys, "-", "--format", "json")
+    assert code == 0
+    assert len(json.loads(out)) == 6
+
+
+def test_ctrl_c_exits_quietly(monkeypatch, capsys):
+    """Ctrl+C is how a piped tail -f is stopped, so it is not a traceback."""
+    import snitch.cli
+
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(snitch.cli, "_run", interrupted)
+    code, _, err = run_cli(monkeypatch, capsys)
+    assert code == 130
+    assert err == ""
+
+
+def test_closed_pipe_exits_quietly():
+    """`snitch eve.json | head` must not end in a BrokenPipeError traceback.
+
+    Needs a real pipe, so it runs snitch as a subprocess against a log big
+    enough that the reader is gone long before the writer is done.
+    """
+    big = Path(__file__).parent / "samples" / "large" / "bulk_5k.ndjson.gz"
+    src = str(Path(__file__).parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "snitch.cli", str(big), "--no-color"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+    )
+    assert proc.stdout.readline().startswith(b"---")
+    proc.stdout.close()
+    proc.wait(timeout=60)
+    err = proc.stderr.read()
+    proc.stderr.close()
+
+    assert proc.returncode == 0, err
+    assert b"Traceback" not in err
+    assert b"Error" not in err
+
+
+def test_unrelated_os_errors_are_not_swallowed(monkeypatch):
+    """Only a closed stdout is treated as a clean exit; anything else surfaces."""
+    import errno
+
+    import snitch.cli
+
+    def failing():
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(snitch.cli, "_run", failing)
+    monkeypatch.setattr(sys, "argv", ["snitch"])
+    with pytest.raises(PermissionError):
+        main()

@@ -12,7 +12,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
 
 ## Features
 
-- Parse Suricata EVE JSON from a file or stdin
+- Parse Suricata EVE JSON from a file or stdin, gzip-compressed or not
 - Extract structured **Key Details** per alert event:
   - Alert signature, signature ID (SID), category, and severity
   - Rule severity and confidence from the rule author's own metadata
@@ -45,7 +45,8 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - `anomaly` - decoder, stream, and application-layer parser events
 - Accepts native Suricata EVE NDJSON **and** Elasticsearch/Kibana export format
 - Handles single events or multi-event JSON arrays — paste directly from Kibana
-- Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory
+- Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory.
+  The same holds for a rotated `eve.json.1.gz` and for a pipe such as `zcat` or `tail -f`
 - Survives damaged input: truncated lines, a syslog preamble, a UTF-8 BOM, or a
   corrupt byte in a rotated log all produce a warning and the events that could
   still be read
@@ -139,6 +140,14 @@ snitch eve.json --type dns --summary
 snitch eve.json --type tls --format csv > ja3.csv
 ```
 
+Read a rotated log as it is, or pipe one in. Compression is detected from the
+content, so no flag is needed, and `-` names stdin explicitly:
+
+```bash
+snitch /var/log/suricata/eve.json.1.gz --summary
+ssh sensor 'cat /var/log/suricata/eve.json' | snitch - --since 1h
+```
+
 ---
 
 ## Input Format Compatibility
@@ -153,7 +162,15 @@ snitch eve.json --type tls --format csv > ja3.csv
 | Pretty-printed object | A single event spanning multiple lines | Read whole |
 
 Input shape is detected automatically from the first non-whitespace character, so no flag is
-needed. Note that `--format json` and `--format csv` also hold their records in memory, since
+needed. Any of these shapes may also be gzip-compressed, on a file or on stdin. A `.gz` cut
+short, such as a rotation interrupted mid-compression, yields every event before the damage
+and a warning.
+
+Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
+Text pasted at an interactive prompt is read whole, since it is most often one pretty-printed
+event copied from Kibana.
+
+ Note that `--format json` and `--format csv` also hold their records in memory, since
 a JSON array has to be closed and a CSV header has to cover every column - reach for
 `--summary` or `--limit` when working against a very large log.
 
@@ -422,7 +439,7 @@ from being reported as a tenfold egress anomaly.
 
 | Flag | Description |
 | --- | --- |
-| `FILE` | Path to EVE JSON log file. Omit to read from stdin. |
+| `FILE` | Path to EVE JSON log file, plain or gzip-compressed. Omit it, or give `-`, to read from stdin. |
 | `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
 | `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `ssh`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring (case-insensitive) |
@@ -434,7 +451,8 @@ from being reported as a tenfold egress anomaly.
 | `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
 
 Exit codes: `0` on success, `1` when no events match or the file is missing, `2` on a usage
-error such as an unparseable `--since`.
+error such as an unparseable `--since`. A reader that closes the pipe early, as `head` does,
+still counts as success, and Ctrl+C exits with `130`.
 
 ---
 

@@ -8,9 +8,16 @@ Supports three input shapes:
 An ES hit normally carries the untouched EVE JSON as a string in fields.message.
 When that is missing or unparseable the event is rebuilt from the flat, dotted
 ES field names instead, so a truncated export still yields a usable alert.
+
+Any of these may be gzip-compressed, as a rotated eve.json.1.gz is. That is
+detected from the content rather than the file name, on files and on stdin.
 """
+import gzip
+import io
+import itertools
 import json
 import sys
+import zlib
 from pathlib import Path
 from typing import Iterator
 
@@ -25,6 +32,13 @@ MAX_BLOB_BYTES = 64 * 1024 * 1024
 # in a rotated log from aborting the whole run with a UnicodeDecodeError.
 ENCODING = "utf-8-sig"
 ERRORS = "replace"
+
+GZIP_MAGIC = b"\x1f\x8b"
+
+# What a damaged gzip stream raises part-way through a read. EOFError is the
+# common one: a rotated log whose compression was interrupted, or a copy that
+# was cut short.
+_DECOMPRESS_ERRORS = (EOFError, zlib.error, gzip.BadGzipFile)
 
 
 def _scalarize(value):
@@ -143,9 +157,41 @@ def _iter_blob(content: str) -> Iterator[dict]:
             print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
 
 
+def _is_gzip(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(2) == GZIP_MAGIC
+
+
+def _open_text(path: Path):
+    """Open *path* for text reading, decompressing it if it is gzip."""
+    if _is_gzip(path):
+        return gzip.open(path, "rt", encoding=ENCODING, errors=ERRORS)
+    return path.open("r", encoding=ENCODING, errors=ERRORS)
+
+
+def _guarded(chunks, source) -> Iterator[str]:
+    """Pass *chunks* through, stopping with a warning if decompression fails.
+
+    A truncated .gz still holds every event before the damage, and those are
+    worth more than a traceback. Plain text never raises any of these.
+
+    A for loop rather than ``yield from``: when the consumer stops early
+    (--limit), ``yield from`` would close *chunks*, and on stdin that closes
+    sys.stdin.buffer underneath the caller.
+    """
+    try:
+        for chunk in chunks:
+            yield chunk
+    except _DECOMPRESS_ERRORS as exc:
+        print(f"Warning: {source} is truncated or corrupt, stopped reading there: {exc}",
+              file=sys.stderr)
+
+
 def _read_blob(path: Path) -> Iterator[dict]:
     """Read *path* whole and parse it. Used only for shapes that cannot stream."""
-    yield from _iter_blob(path.read_text(encoding=ENCODING, errors=ERRORS))
+    with _open_text(path) as handle:
+        content = "".join(_guarded(iter(lambda: handle.read(65536), ""), path))
+    yield from _iter_blob(content)
 
 
 def _first_non_space_char(path: Path) -> str:
@@ -154,14 +200,26 @@ def _first_non_space_char(path: Path) -> str:
     Reads in small chunks so a multi-gigabyte file is never pulled into memory
     just to identify its shape.
     """
-    with path.open("r", encoding=ENCODING, errors=ERRORS) as handle:
-        while True:
-            chunk = handle.read(1024)
-            if not chunk:
-                return ""
+    with _open_text(path) as handle:
+        for chunk in _guarded(iter(lambda: handle.read(1024), ""), path):
             stripped = chunk.lstrip()
             if stripped:
                 return stripped[0]
+    return ""
+
+
+def _iter_ndjson(numbered_lines) -> Iterator[dict]:
+    """Parse ``(lineno, line)`` pairs as NDJSON, warning on and skipping bad lines."""
+    for lineno, line in numbered_lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError as exc:
+            print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+            continue
+        yield from _iter_parsed(parsed)
 
 
 def _iter_file(path: Path) -> Iterator[dict]:
@@ -178,9 +236,9 @@ def _iter_file(path: Path) -> Iterator[dict]:
         yield from _read_blob(path)
         return
 
-    with path.open("r", encoding=ENCODING, errors=ERRORS) as handle:
-        seen_content = False
-        for lineno, line in enumerate(handle, 1):
+    with _open_text(path) as handle:
+        lines = enumerate(_guarded(handle, path), 1)
+        for lineno, line in lines:
             line = line.strip()
             if not line:
                 continue
@@ -194,14 +252,72 @@ def _iter_file(path: Path) -> Iterator[dict]:
                 # Only for a file small enough to be one: a truncated write at
                 # the head of a multi-gigabyte eve.json looks identical here,
                 # and slurping that would defeat the whole streaming design.
-                if not seen_content and path.stat().st_size <= MAX_BLOB_BYTES:
+                # For a .gz this is the compressed size.
+                if path.stat().st_size <= MAX_BLOB_BYTES:
                     yield from _read_blob(path)
                     return
                 print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
-                seen_content = True
-                continue
-            seen_content = True
+            else:
+                yield from _iter_parsed(parsed)
+            break
+        yield from _iter_ndjson(lines)
+
+
+def _stdin_text():
+    """Return stdin as text, decompressing it if gzip arrives on the pipe.
+
+    Reading the binary buffer rather than sys.stdin also brings the file
+    read's utf-8-sig and errors="replace" to a pipe. A stream with no buffer,
+    such as a test's StringIO, is already text and is used as it is.
+    """
+    raw = getattr(sys.stdin, "buffer", None)
+    if raw is None:
+        return sys.stdin
+    if hasattr(raw, "peek") and raw.peek(2)[:2] == GZIP_MAGIC:
+        raw = gzip.GzipFile(fileobj=raw, mode="rb")
+    return io.TextIOWrapper(raw, encoding=ENCODING, errors=ERRORS)
+
+
+def _iter_stdin(handle) -> Iterator[dict]:
+    """Yield native EVE dicts from stdin, streaming when the format allows it.
+
+    The shapes are the same as for a file, but stdin cannot be re-read, so a
+    first line that does not parse is decided by reading ahead: if the rest of
+    the input fits under MAX_BLOB_BYTES it is one pasted value, otherwise it is
+    a log with a damaged head and streaming carries on after a warning.
+    """
+    lines = enumerate(_guarded(handle, "stdin"), 1)
+    head = []
+    for lineno, line in lines:
+        if lineno == 1:
+            # utf-8-sig strips a BOM on the buffer path, but not from a text stream.
+            line = line.lstrip("\ufeff")
+        head.append(line)
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("["):
+            # A JSON array cannot be streamed; read the rest and parse it whole.
+            yield from _iter_blob("".join(head) + "".join(rest for _, rest in lines))
+            return
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            ahead, size = [], 0
+            for item in lines:
+                ahead.append(item)
+                size += len(item[1])
+                if size > MAX_BLOB_BYTES:
+                    break
+            else:
+                yield from _iter_blob("".join(head) + "".join(rest for _, rest in ahead))
+                return
+            print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+            lines = itertools.chain(ahead, lines)
+        else:
             yield from _iter_parsed(parsed)
+        break
+    yield from _iter_ndjson(lines)
 
 
 def iter_events(source: str | None) -> Iterator[dict]:
@@ -213,8 +329,17 @@ def iter_events(source: str | None) -> Iterator[dict]:
     if source is None:
         if sys.stdin.isatty():
             print("Paste JSON below, then press Ctrl+D:", file=sys.stderr)
-        # Read all stdin at once — avoids the ~4096-byte terminal line-buffer
-        # limit that truncates large pastes when reading line by line.
-        yield from _iter_blob(sys.stdin.read())
+            # A paste has nothing to gain from streaming, and is most often one
+            # pretty-printed event from Kibana: read it whole, as typed.
+            yield from _iter_blob(sys.stdin.read())
+            return
+        # A pipe can be a multi-gigabyte log (zcat, tail -f), so it streams.
+        handle = _stdin_text()
+        try:
+            yield from _iter_stdin(handle)
+        finally:
+            if handle is not sys.stdin:
+                # Let go of sys.stdin.buffer without closing it.
+                handle.detach()
     else:
         yield from _iter_file(Path(source))
