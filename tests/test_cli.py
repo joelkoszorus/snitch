@@ -459,3 +459,77 @@ def test_since_out_of_range_is_a_usage_error(monkeypatch, capsys):
     code, _, err = run_cli(monkeypatch, capsys, SAMPLE, "--since", "99999999d")
     assert code == 2
     assert "out of range" in err
+
+
+# --- Live pipes: tail -f | snitch ---------------------------------------------
+
+def _event_line(n):
+    return json.dumps({"event_type": "alert", "timestamp": f"2026-03-10T00:00:0{n}Z",
+                       "src_ip": "185.220.101.47", "dest_ip": "10.0.0.5",
+                       "alert": {"signature": f"ET TEST {n}", "severity": 1}}) + "\n"
+
+
+class _TailPipe:
+    """A piped `tail -f`: some events, then the analyst presses Ctrl+C.
+
+    Records what had been written to stdout by the time snitch came back for
+    more, which is what tells streaming apart from holding events back.
+    """
+
+    def __init__(self, count):
+        self._lines = [_event_line(n) for n in range(1, count + 1)]
+        self.output_when_blocked = None
+
+    def isatty(self):
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._lines:
+            return self._lines.pop(0)
+        self.output_when_blocked = sys.stdout.getvalue()
+        raise KeyboardInterrupt
+
+
+def test_piped_text_prints_each_event_before_waiting_for_the_next(monkeypatch, capsys):
+    pipe = _TailPipe(1)
+    monkeypatch.setattr(sys, "stdin", pipe)
+    code, out, _ = run_cli(monkeypatch, capsys, "--no-color")
+    # The one event was on screen while snitch sat waiting for a second.
+    assert "ET TEST 1" in pipe.output_when_blocked
+    # Numbered, since on a live pipe there is no knowing whether more will come.
+    assert "EVENT #1" in out
+    assert code == 130
+
+
+def test_limit_one_is_never_numbered(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", _TailPipe(3))
+    code, out, _ = run_cli(monkeypatch, capsys, "--no-color", "--limit", "1")
+    assert code == 0
+    assert "EVENT #" not in out
+    assert out.count("ET TEST") == 1
+
+
+@pytest.mark.parametrize("fmt", ["json", "csv", "markdown"])
+def test_ctrl_c_still_prints_what_was_collected(monkeypatch, capsys, fmt):
+    monkeypatch.setattr(sys, "stdin", _TailPipe(2))
+    code, out, _ = run_cli(monkeypatch, capsys, "--format", fmt)
+    assert code == 130
+    assert "ET TEST 1" in out and "ET TEST 2" in out
+
+
+def test_ctrl_c_still_prints_the_summary(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", _TailPipe(2))
+    code, out, _ = run_cli(monkeypatch, capsys, "--summary", "--format", "json")
+    assert code == 130
+    assert {row["Signature"] for row in json.loads(out)} == {"ET TEST 1", "ET TEST 2"}
+
+
+def test_ctrl_c_before_any_event_is_not_reported_as_no_matches(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", _TailPipe(0))
+    code, out, err = run_cli(monkeypatch, capsys, "--format", "json")
+    assert code == 130
+    assert out == ""
+    assert "No matching events" not in err

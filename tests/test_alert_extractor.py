@@ -8,7 +8,7 @@ from snitch.extractors.alert import extract
 FULL_ALERT = {
     "event_type": "alert",
     "timestamp": "2024-01-15T10:23:45.123456+0000",
-    "src_ip": "198.51.100.42",
+    "src_ip": "45.155.205.42",
     "src_port": 54321,
     "dest_ip": "10.0.0.5",
     "dest_port": 80,
@@ -31,7 +31,7 @@ FULL_ALERT = {
 MINIMAL_ALERT = {
     "event_type": "alert",
     "timestamp": "2024-01-15T10:23:45.123456+0000",
-    "src_ip": "203.0.113.1",
+    "src_ip": "45.155.205.1",
     "dest_ip": "192.168.1.10",
     "dest_port": 443,
     "proto": "TCP",
@@ -62,12 +62,12 @@ def test_full_alert_key_details():
     assert kd["Alert Signature"] == "ET MALWARE Suspicious User-Agent"
     assert kd["Category"] == "A Network Trojan was detected"
     assert kd["Severity"] == 1
-    assert kd["Source IP"] == "198.51.100.42"
+    assert kd["Source IP"] == "45.155.205.42"
     assert kd["Source Port"] == 54321
     assert kd["Destination IP"] == "10.0.0.5"
     assert kd["Destination Port"] == 80
     assert kd["Protocol"] == "TCP"
-    assert kd["Network Direction"] == "Inbound -> Server"
+    assert kd["Network Direction"] == "Inbound"
     assert kd["Time Observed"] == "2024-01-15T10:23:45.123456+0000"
 
 
@@ -77,7 +77,9 @@ def test_minimal_alert_missing_fields_are_none():
 
     assert kd["Alert Signature"] == "ET SCAN Nmap"
     assert kd["Source Port"] is None
-    assert kd["Network Direction"] is None
+    assert kd["Packet Direction"] is None
+    # Not missing: it comes from the address ranges, which are both present.
+    assert kd["Network Direction"] == "Inbound"
     assert kd["Category"] is None
 
 
@@ -86,7 +88,7 @@ def test_minimal_alert_missing_fields_are_none():
 def test_inbound_ioc_ip_is_source():
     """For to_server traffic the attacker is the source."""
     result = extract(normalize(FULL_ALERT))
-    assert result["iocs"]["Suspicious IP"] == "198.51.100.42"
+    assert result["iocs"]["Suspicious IP"] == "45.155.205.42"
 
 
 def test_outbound_ioc_ip_is_dest():
@@ -129,7 +131,7 @@ def test_missing_ioc_fields_excluded():
 
 def test_no_direction_falls_back_to_src_ip():
     result = extract(normalize(MINIMAL_ALERT))
-    assert result["iocs"]["Suspicious IP"] == "203.0.113.1"
+    assert result["iocs"]["Suspicious IP"] == "45.155.205.1"
 
 
 # --- Protocol string priority ------------------------------------------------
@@ -145,7 +147,7 @@ def test_hostname_used_when_no_sni_or_dns():
 ENRICHED_ALERT = {
     "event_type": "alert",
     "timestamp": "2026-03-10T04:07:43.014112+0000",
-    "src_ip": "198.51.100.42",
+    "src_ip": "45.155.205.42",
     "dest_ip": "10.0.0.5",
     "proto": "TCP",
     "app_proto": "http",
@@ -254,33 +256,33 @@ def _alert(src, dest, direction=None, **extra):
 def test_outbound_beacon_names_the_c2_server_not_the_victim():
     """The regression: a to_server C2 beacon used to be "Inbound" and name the
     infected internal host as the Suspicious IP."""
-    assert _alert(INTERNAL, EXTERNAL, "to_server") == ("Outbound -> Client", EXTERNAL)
+    assert _alert(INTERNAL, EXTERNAL, "to_server") == ("Outbound", EXTERNAL)
 
 
 def test_c2_response_names_the_c2_server():
     """to_client from the C2 server back to its implant: the source is the server."""
-    assert _alert(EXTERNAL, INTERNAL, "to_client") == ("Outbound -> Client", EXTERNAL)
+    assert _alert(EXTERNAL, INTERNAL, "to_client") == ("Outbound", EXTERNAL)
 
 
 def test_inbound_probe_names_the_scanner():
-    assert _alert(EXTERNAL, INTERNAL, "to_server") == ("Inbound -> Server", EXTERNAL)
+    assert _alert(EXTERNAL, INTERNAL, "to_server") == ("Inbound", EXTERNAL)
 
 
 def test_inbound_response_alert_names_the_attacker():
     """to_client from the internal server back to the external attacker."""
-    assert _alert(INTERNAL, EXTERNAL, "to_client") == ("Inbound -> Server", EXTERNAL)
+    assert _alert(INTERNAL, EXTERNAL, "to_client") == ("Inbound", EXTERNAL)
 
 
 def test_without_direction_the_ranges_still_decide():
-    assert _alert(INTERNAL, EXTERNAL) == ("Outbound -> Client", EXTERNAL)
-    assert _alert(EXTERNAL, INTERNAL) == ("Inbound -> Server", EXTERNAL)
+    assert _alert(INTERNAL, EXTERNAL) == ("Outbound", EXTERNAL)
+    assert _alert(EXTERNAL, INTERNAL) == ("Inbound", EXTERNAL)
 
 
 def test_ambiguous_ranges_fall_back_to_the_flow_client():
     """Both public or both private: the client started it, so it is the indicator."""
-    assert _alert("8.42.77.171", "138.68.3.71") == (None, "8.42.77.171")
-    assert _alert("8.42.77.171", "138.68.3.71", "to_client") == ("Outbound -> Client", "138.68.3.71")
-    assert _alert("10.0.0.7", "10.0.0.9", "to_server") == ("Inbound -> Server", "10.0.0.7")
+    assert _alert("8.42.77.171", "138.68.3.71") == ("External", "8.42.77.171")
+    assert _alert("8.42.77.171", "138.68.3.71", "to_client") == ("External", "138.68.3.71")
+    assert _alert("10.0.0.7", "10.0.0.9", "to_server") == ("Internal", "10.0.0.7")
 
 
 def test_suricata7_flow_src_ip_names_the_client():
@@ -297,3 +299,31 @@ def test_geoip_belongs_to_the_suspicious_ip():
     iocs = extract(normalize(event))["iocs"]
     assert iocs["Suspicious IP"] == EXTERNAL
     assert iocs["GeoIP Country"] == "NL"
+
+
+def test_missing_or_unreadable_address_has_no_network_direction():
+    assert _alert(None, EXTERNAL)[0] is None
+    assert _alert("not-an-ip", INTERNAL, "to_server")[0] is None
+
+
+def test_carrier_grade_nat_is_internal():
+    """100.64.0.0/10: an ISP's NAT side, and all of Tailscale's addresses."""
+    tailscale = "100.101.102.103"
+    assert _alert(tailscale, EXTERNAL, "to_server") == ("Outbound", EXTERNAL)
+    assert _alert(EXTERNAL, tailscale, "to_server") == ("Inbound", EXTERNAL)
+    # The range ends at 100.127.255.255; its neighbours are ordinary public space.
+    assert _alert("100.128.0.1", INTERNAL, "to_server") == ("Inbound", "100.128.0.1")
+    assert _alert("100.63.255.255", INTERNAL, "to_server") == ("Inbound", "100.63.255.255")
+
+
+def test_packet_direction_is_reported_as_recorded():
+    def packet(direction):
+        event = {"event_type": "alert", "src_ip": INTERNAL, "dest_ip": EXTERNAL,
+                 "alert": {"signature": "ET TEST"}}
+        if direction:
+            event["direction"] = direction
+        return extract(normalize(event))["key_details"]["Packet Direction"]
+
+    assert packet("to_server") == "To Server"
+    assert packet("to_client") == "To Client"
+    assert packet(None) is None

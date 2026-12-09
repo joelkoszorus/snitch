@@ -20,10 +20,13 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - CVE identifier, normalized from Suricata's `CVE_2021_41773` to `CVE-2021-41773`
   - **MITRE ATT&CK** tactic and technique, rendered as `Discovery (TA0007)`
   - Attack target and affected product
-  - Time observed, network direction, the full 5-tuple, and application protocol
+  - Time observed, network direction (`Inbound`, `Outbound`, `Internal` between two private
+    hosts, or `External` between two public ones), the packet direction Suricata recorded,
+    the full 5-tuple, and application protocol
   - Flow byte counts in each direction - useful for spotting exfil and beaconing
 - Extract **IOCs** where available (missing fields are silently skipped):
-  - Suspicious IP - the external peer, whichever end of the flow it is on. Suricata's `direction` field only says which way the triggering packet travelled, so it is used to tell the client from the server, and the RFC1918 ranges decide which peer is external. An outbound C2 beacon therefore names the C2 server, not the infected host. When both peers are public or both private, the client is reported. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
+  - Suspicious IP - the external peer, whichever end of the flow it is on. Suricata's `direction` field only says which way the triggering packet travelled, so it is used to tell the client from the server, and the address ranges decide which peer is external. RFC1918 and the carrier-grade NAT range
+    `100.64.0.0/10`, which Tailscale also uses, count as internal. An outbound C2 beacon therefore names the C2 server, not the infected host. When both peers are public or both private, the client is reported. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
   - Protocol string (TLS SNI, DNS query name, HTTP hostname, or transport protocol)
   - URL path
   - HTTP User-Agent
@@ -175,6 +178,9 @@ short, such as a rotation interrupted mid-compression, yields every event before
 and a warning.
 
 Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
+On a pipe, text output prints each event the moment it arrives, numbered, rather than waiting
+to see whether another follows. Ctrl+C ends the run and still prints whatever JSON, CSV,
+Markdown, or `--summary` output had been collected.
 Text pasted at an interactive prompt is read whole, since it is most often one pretty-printed
 event copied from Kibana.
 
@@ -220,7 +226,8 @@ KEY DETAILS
   MITRE Technique:       File And Directory Discovery (T1083)
   Affected Product:      Apache HTTP server
   Time Observed:         2026-03-10T04:07:43.014112+0000
-  Network Direction:     Inbound -> Server
+  Network Direction:     Inbound
+  Packet Direction:      To Server
   Source IP:             165.245.168.176
   Source Port:           37214
   Destination IP:        10.62.0.12
@@ -267,7 +274,7 @@ KEY DETAILS
   JA3:                   72a589da586844d7f0818ce684948eea
   JA3S:                  f4febc55ea12b31ae17cfb7e614afda8
   Time Observed:         2026-03-11T07:20:20.223400+0000
-  Network Direction:     Outbound -> Client
+  Network Direction:     Outbound
   Source IP:             10.20.5.31
   Source Port:           49000
   Destination IP:        185.220.101.47
@@ -350,7 +357,8 @@ snitch tests/samples/eve/fileinfo_dropper.ndjson --type fileinfo --limit 1 --for
       "MD5": "d41d8cd98f00b204e9800998ecf8427e",
       "SHA256": "9f2b4c1d7e8a3f5b6c0d2e4a8b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b3c",
       "Time Observed": "2026-03-11T10:40:40.446800+0000",
-      "Network Direction": "Inbound -> Server",
+      "Network Direction": "Inbound",
+      "Packet Direction": null,
       "Source IP": "185.220.101.60",
       "Source Port": 45300,
       "Destination IP": "10.20.5.10",
@@ -401,7 +409,7 @@ snitch tests/samples/eve/dns_dga.ndjson --type dns --limit 1 --format markdown
 | Querying Host | 10.20.5.31 |
 | DNS Server | 91.219.236.53 |
 | Time Observed | 2026-03-11T04:00:00.000000+0000 |
-| Network Direction | Outbound -\> Client |
+| Network Direction | Outbound |
 | Source IP | 10.20.5.31 |
 | Source Port | 51000 |
 | Destination IP | 91.219.236.53 |
@@ -437,9 +445,9 @@ snitch tests/samples/eve/flow_exfil.ndjson --type flow --limit 2 --format csv
 ```
 
 ```csv
-Event Type,Timestamp,Flow State,Close Reason,Age (s),Flow Start,Flow End,Packets To Server,Packets To Client,Bytes To Server,Bytes To Client,Total Bytes,Egress Ratio,Time Observed,Network Direction,Source IP,Source Port,Destination IP,Destination Port,Protocol,App Protocol,Suspicious IP,Community ID
-flow,2026-03-11T09:00:00.335100+0000,closed,timeout,191,2026-03-11T04:00:00.000000+0000,2026-03-11T04:03:11.000000+0000,14,18,1240,8820,10060,,2026-03-11T09:00:00.335100+0000,Outbound -> Client,10.20.5.31,55000,185.220.101.47,8443,TCP,,185.220.101.47,1:synthEVE0300xxxxxxxx=
-flow,2026-03-11T09:01:07.336217+0000,closed,timeout,192,2026-03-11T04:01:00.000000+0000,2026-03-11T04:04:11.000000+0000,11,15,980,6402,7382,,2026-03-11T09:01:07.336217+0000,Outbound -> Client,10.20.5.31,55001,185.220.101.47,443,TCP,tls,185.220.101.47,1:synthEVE0301xxxxxxxx=
+Event Type,Timestamp,Flow State,Close Reason,Age (s),Flow Start,Flow End,Packets To Server,Packets To Client,Bytes To Server,Bytes To Client,Total Bytes,Egress Ratio,Time Observed,Network Direction,Packet Direction,Source IP,Source Port,Destination IP,Destination Port,Protocol,App Protocol,Suspicious IP,Community ID
+flow,2026-03-11T09:00:00.335100+0000,closed,timeout,191,2026-03-11T04:00:00.000000+0000,2026-03-11T04:03:11.000000+0000,14,18,1240,8820,10060,,2026-03-11T09:00:00.335100+0000,Outbound,,10.20.5.31,55000,185.220.101.47,8443,TCP,,185.220.101.47,1:synthEVE0300xxxxxxxx=
+flow,2026-03-11T09:01:07.336217+0000,closed,timeout,192,2026-03-11T04:01:00.000000+0000,2026-03-11T04:04:11.000000+0000,11,15,980,6402,7382,,2026-03-11T09:01:07.336217+0000,Outbound,,10.20.5.31,55001,185.220.101.47,443,TCP,tls,185.220.101.47,1:synthEVE0301xxxxxxxx=
 ```
 
 Egress Ratio is empty on both rows above because these are ordinary sessions. It is only
@@ -465,7 +473,7 @@ from being reported as a tenfold egress anomaly.
 
 Exit codes: `0` on success, `1` when no events match or the file is missing or unreadable,
 `2` on a usage error such as an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
-still counts as success, and Ctrl+C exits with `130`.
+still counts as success. Ctrl+C exits with `130`, after printing what had been collected.
 
 ---
 

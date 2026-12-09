@@ -203,8 +203,20 @@ def _run() -> None:
     # always resolves; looking it up once keeps it out of the per-event loop.
     extract = get_extractor(target_type)
 
+    # Ctrl+C is how a piped `tail -f` ends, so it is a request to finish with
+    # what has been read, not to throw it away. The filter loop stops cleanly,
+    # whatever was collected is rendered, and the exit code still says 130.
+    interrupted = False
+
     def matching():
         """Yield each normalized event passing the active filters."""
+        nonlocal interrupted
+        try:
+            yield from _filtered()
+        except KeyboardInterrupt:
+            interrupted = True
+
+    def _filtered():
         emitted = 0
         for raw in iter_events(args.file):
             norm = normalize(raw)
@@ -279,6 +291,14 @@ def _run() -> None:
         # look ahead is to decide whether headers carry an "EVENT #n" index,
         # which is a question of "is there more than one result" — buffering
         # every record to answer it would undo the loader's streaming.
+        #
+        # A pipe may be a live `tail -f`, where the next event can be minutes
+        # away, so there nothing is held back: every event is numbered and
+        # printed (and flushed) the moment it arrives. --limit 1 can only ever
+        # produce one event, so it needs neither the wait nor the number.
+        live = args.file is None and not sys.stdin.isatty()
+        single = args.limit == 1
+
         def emit(index, norm, result, show_index):
             print(render_text(
                 index=index,
@@ -289,12 +309,15 @@ def _run() -> None:
                 show_iocs=show_iocs,
                 color=color,
                 show_index=show_index,
-            ))
+            ), flush=live)
 
         pending = None
         for norm in matching():
             count += 1
             result = extract(norm)
+            if live or single:
+                emit(count, norm, result, show_index=not single)
+                continue
             if count == 1:
                 pending = (norm, result)
                 continue
@@ -305,6 +328,8 @@ def _run() -> None:
         if pending is not None:
             emit(1, *pending, show_index=False)
 
+    if interrupted:
+        sys.exit(130)
     if count == 0:
         print("No matching events found.", file=sys.stderr)
         sys.exit(1)

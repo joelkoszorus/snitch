@@ -172,7 +172,7 @@ def test_message_less_es_hit_normalizes_end_to_end():
     assert kd["CVE"] == "CVE-2021-41773"
     assert kd["MITRE Technique"] == "File And Directory Discovery (T1083)"
     assert kd["Known Exploited"] == "Yes (CISA KEV)"
-    assert kd["Network Direction"] == "Inbound -> Server"
+    assert kd["Network Direction"] == "Inbound"
     assert iocs["Suspicious IP"] == "165.245.168.176"
     assert iocs["GeoIP Country"] == "United States"
     assert iocs["Community ID"] == "1:abc="

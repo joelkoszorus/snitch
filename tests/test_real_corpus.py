@@ -149,4 +149,4 @@ def test_direction_is_inferred_without_a_direction_field(alerts):
     """
     assert all(n["flow_direction"] is None for n in alerts)
     directions = {extract(n)["key_details"]["Network Direction"] for n in alerts}
-    assert directions == {None}, "both peers are public, so direction is unknowable"
+    assert directions == {"External"}, "both peers are public, so the flow never crossed an edge"

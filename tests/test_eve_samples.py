@@ -222,7 +222,7 @@ def test_tls_direction_puts_the_external_peer_in_the_iocs():
                if n["tls_sni"] == "cdn-update.evil.invalid"]
     assert beacons
     result = get("tls")(beacons[0])
-    assert result["key_details"]["Network Direction"] == "Outbound -> Client"
+    assert result["key_details"]["Network Direction"] == "Outbound"
     assert result["iocs"]["Suspicious IP"] == "185.220.101.47"
 
 
@@ -303,7 +303,7 @@ def test_ssh_reverse_tunnel_names_the_attackers_server():
     server it reached is."""
     [result] = _ssh(lambda n: n["dest_ip"] == "185.220.101.47")
     iocs = result["iocs"]
-    assert result["key_details"]["Network Direction"] == "Outbound -> Client"
+    assert result["key_details"]["Network Direction"] == "Outbound"
     assert iocs["Suspicious IP"] == "185.220.101.47"
     assert iocs["Server Software"] == "dropbear_2020.81"
     assert "HASSH Server" in iocs

@@ -6,24 +6,52 @@ type-specific live here so the per-type modules stay short and consistent.
 """
 import ipaddress
 
-# Labels for which way the traffic crossed the network edge. They are keyed by
-# Suricata's packet-direction values because, where the address ranges cannot
-# tell, the packet direction is the only clue left.
-DIRECTION_LABELS = {
-    "to_server":  "Inbound -> Server",
-    "toserver":   "Inbound -> Server",
-    "to_client":  "Outbound -> Client",
-    "toclient":   "Outbound -> Client",
+# Suricata's packet-direction values, as shown in the Packet Direction row.
+PACKET_DIRECTION_LABELS = {
+    "to_server":  "To Server",
+    "toserver":   "To Server",
+    "to_client":  "To Client",
+    "toclient":   "To Client",
 }
+
+# Network Direction, keyed by (client is internal, server is internal): which
+# way the flow crossed the network edge, or that it never crossed it.
+NETWORK_DIRECTIONS = {
+    (True, False):  "Outbound",
+    (False, True):  "Inbound",
+    (True, True):   "Internal",
+    (False, False): "External",
+}
+
+# Carrier-grade NAT (RFC 6598). Python does not count it as private, but it is
+# never on the public internet either: it is the ISP side of a home or mobile
+# connection, and the whole of Tailscale's address space. Treating it as public
+# would make every Tailscale peer an external indicator.
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _address(ip):
+    """*ip* as an ipaddress object, or None when it is missing or not an address."""
+    if not ip or not isinstance(ip, str):
+        return None
+    try:
+        return ipaddress.ip_address(ip)
+    except ValueError:
+        return None
 
 
 def is_private(ip: str | None) -> bool:
-    if not ip:
+    """True for an address that is not on the public internet.
+
+    RFC 1918 and the other ranges Python calls private, plus the shared
+    address space of carrier-grade NAT and Tailscale.
+    """
+    address = _address(ip)
+    if address is None:
         return False
-    try:
-        return ipaddress.ip_address(ip).is_private
-    except ValueError:
-        return False
+    if address.version == 4 and address in _SHARED_ADDRESS_SPACE:
+        return True
+    return address.is_private
 
 
 def flatten(raw, underscore_to: str | None = None) -> str | None:
@@ -72,16 +100,17 @@ def peer_context(norm: dict) -> dict:
     puts the infected host in the indicator slot on the commonest malware
     alert there is.
 
-    So direction only establishes which peer is the client, and the address
-    ranges decide the rest. When exactly one peer is public it is the
+    So the packet direction only establishes which peer is the client, and the
+    address ranges decide the rest. When exactly one peer is public it is the
     indicator, whichever end of the flow it is on:
-      client private + server public  -> outbound (internal host reaching out)
-      client public  + server private -> inbound  (external host reaching in)
+      client private + server public  -> Outbound (internal host reaching out)
+      client public  + server private -> Inbound  (external host reaching in)
 
     When both are public (a sensor in front of public servers, a honeypot) or
     both private (lateral movement), the ranges cannot tell, and the client is
     the indicator: on a scan or an intrusion it is the party that started it.
-    The label then comes from the packet direction, as it always has.
+    Those flows are labelled External and Internal. If either address is
+    missing or unreadable there is no network direction to report at all.
     """
     src, dest = norm.get("src_ip"), norm.get("dest_ip")
     packet_direction = norm.get("flow_direction")
@@ -96,18 +125,21 @@ def peer_context(norm: dict) -> dict:
         client_is_src = packet_direction not in ("to_client", "toclient")
     client, server = (src, dest) if client_is_src else (dest, src)
 
-    client_private, server_private = is_private(client), is_private(server)
-    if client_private and not server_private:
-        direction, ioc_ip = DIRECTION_LABELS["to_client"], server
-    elif server_private and not client_private:
-        direction, ioc_ip = DIRECTION_LABELS["to_server"], client
+    client_internal, server_internal = is_private(client), is_private(server)
+    if client_internal and not server_internal:
+        ioc_ip = server
     else:
-        direction = DIRECTION_LABELS.get(packet_direction, packet_direction)
         ioc_ip = client
+
+    if _address(client) is None or _address(server) is None:
+        direction = None
+    else:
+        direction = NETWORK_DIRECTIONS[(client_internal, server_internal)]
 
     ioc_country, ioc_city = geo_for(norm, ioc_ip)
     return {
         "direction": direction,
+        "packet_direction": PACKET_DIRECTION_LABELS.get(packet_direction, packet_direction),
         "ioc_ip": ioc_ip,
         "ioc_country": ioc_country,
         "ioc_city": ioc_city,
@@ -177,6 +209,9 @@ def network_details(norm: dict, ctx: dict) -> dict:
     return {
         "Time Observed":     norm.get("timestamp"),
         "Network Direction": ctx["direction"],
+        # Which way the triggering packet travelled within its flow, when the
+        # sensor recorded it. An alert on a server's response is To Client.
+        "Packet Direction":  ctx["packet_direction"],
         "Source IP":         norm.get("src_ip"),
         "Source Port":       norm.get("src_port"),
         "Destination IP":    norm.get("dest_ip"),
