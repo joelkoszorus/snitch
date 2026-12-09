@@ -9,8 +9,9 @@ from snitch import __version__
 
 
 def _positive_int(text: str) -> int:
-    """argparse type for --limit: a count of events, so at least 1.
+    """argparse type for --limit and --severity, both of which start at 1.
 
+    --limit is a count of events, and Suricata severity 1 is the most severe.
     0 or a negative number would otherwise reach the filter loop and end in a
     "No matching events" that blames the log rather than the flag.
     """
@@ -67,10 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--severity",
-        type=int,
+        type=_positive_int,
         metavar="N",
-        help="Show only events at or above severity N. Suricata severity is "
-             "inverted, so 1 is the most severe and --severity 2 means 1 and 2.",
+        help="Show only alerts at or above severity N. Suricata severity is "
+             "inverted, so 1 is the most severe and --severity 2 means 1 and 2. "
+             "Only alerts carry a severity, so this needs --type alert.",
     )
     parser.add_argument(
         "--since",
@@ -148,11 +150,17 @@ def _run() -> None:
     args = parser.parse_args()
     if args.file == "-":
         args.file = None
-    # Only alerts carry a signature, so with any other --type the filter could
-    # only ever match nothing. Say so rather than report an empty log.
-    if args.sig is not None and args.event_type != "alert":
-        parser.error(f"--sig matches alert signatures and cannot be used with "
-                     f"--type {args.event_type}")
+    # Only alerts carry a signature or a severity, so with any other --type
+    # these filters could only ever match nothing. Say so rather than report
+    # an empty log.
+    if args.event_type != "alert":
+        for flag, value, reason in (
+            ("--sig", args.sig, "matches alert signatures"),
+            ("--severity", args.severity, "filters on alert severity"),
+        ):
+            if value is not None:
+                parser.error(f"{flag} {reason} and cannot be used with "
+                             f"--type {args.event_type}")
 
     from snitch import summary as summary_mod
     from snitch.loader import iter_events

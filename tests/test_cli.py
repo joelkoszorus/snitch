@@ -357,3 +357,29 @@ def test_sig_with_an_explicit_alert_type_still_filters(monkeypatch, capsys, many
                            "--sig", "et test repeated", "--format", "json")
     assert code == 0
     assert len(json.loads(out)) == 4
+
+
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_severity_below_one_is_a_usage_error(monkeypatch, capsys, value):
+    """Suricata severity starts at 1, so anything lower could match nothing."""
+    code, out, err = run_cli(monkeypatch, capsys, SAMPLE, "--severity", value)
+    assert code == 2
+    assert out == ""
+    assert "--severity: must be at least 1" in err
+
+
+@pytest.mark.parametrize("event_type", ["dns", "tls", "anomaly"])
+def test_severity_with_a_non_alert_type_is_a_usage_error(monkeypatch, capsys, event_type):
+    code, out, err = run_cli(monkeypatch, capsys, SAMPLE, "--type", event_type,
+                             "--severity", "2")
+    assert code == 2
+    assert out == ""
+    assert f"--severity filters on alert severity and cannot be used with --type {event_type}" in err
+
+
+def test_severity_above_every_alert_keeps_them_all(monkeypatch, capsys, many_events):
+    """No upper bound: rules can set any severity, and a high N means "all"."""
+    code, out, _ = run_cli(monkeypatch, capsys, many_events, "--severity", "255",
+                           "--format", "json")
+    assert code == 0
+    assert len(json.loads(out)) == 6
