@@ -1,9 +1,11 @@
 """Load Suricata EVE JSON (NDJSON) from a file path or stdin.
 
-Supports three input shapes:
+Supports these input shapes:
   - Native EVE NDJSON (one JSON object per line from /var/log/suricata/eve.json)
-  - Elasticsearch search hit  ({"_index":..., "fields":{...}})
-  - JSON array of either of the above (e.g. copy-pasted from Kibana export)
+  - Elasticsearch search hit  ({"_index":..., "_source":{...}, "fields":{...}}),
+    including Kibana security alerts and Filebeat documents in ECS field names
+  - A whole Elasticsearch search response ({"hits": {"hits": [...]}})
+  - JSON array of any of the above (e.g. copy-pasted from Kibana export)
 
 An ES hit normally carries the untouched EVE JSON as a string in fields.message.
 When that is missing or unparseable the event is rebuilt from the flat, dotted
@@ -110,34 +112,111 @@ def _iter_parsed(raw) -> Iterator[dict]:
             stack.pop()
 
 
+def _expand_dotted(value):
+    """Return *value* with literal dotted keys merged into nested dicts.
+
+    An Elasticsearch ``_source`` may mix the two spellings in one document. A
+    Kibana security alert stores ``{"event": {...}, "event.kind": "signal",
+    "kibana.alert.original_time": "..."}``, and normalize.py navigates only
+    the nested form. Nested keys are placed first and are never overwritten,
+    so a dotted key only fills in what the nested structure lacks.
+    """
+    if isinstance(value, list):
+        return [_expand_dotted(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+
+    nested: dict = {}
+    dotted = []
+    for key, item in value.items():
+        if isinstance(key, str) and "." in key:
+            dotted.append((key, item))
+        else:
+            nested[key] = _expand_dotted(item)
+
+    for key, item in sorted(dotted, key=lambda pair: pair[0].count(".")):
+        *parents, leaf = key.split(".")
+        cursor = nested
+        for part in parents:
+            child = cursor.setdefault(part, {})
+            if not isinstance(child, dict):
+                cursor = None  # a scalar already occupies this path
+                break
+            cursor = child
+        if cursor is None or leaf in cursor:
+            continue
+        cursor[leaf] = _expand_dotted(item)
+    return nested
+
+
+def _eve_from_message(message):
+    """The EVE event carried as a JSON string in a ``message`` field, if any.
+
+    Filebeat's Suricata module keeps the untouched EVE line there. Other
+    sources put prose in ``message`` (UniFi: "A network intrusion attempt
+    from ..."), which is not an event and must fall through.
+    """
+    if isinstance(message, list):
+        message = message[0] if message else None
+    if not isinstance(message, str):
+        return None
+    try:
+        parsed = json.loads(message)
+    except _PARSE_ERRORS:
+        return None
+    # Every EVE record has an event_type; any other JSON an application logged
+    # into message is not one, and the stored document is the better source.
+    if isinstance(parsed, dict) and "event_type" in parsed:
+        return parsed
+    return None
+
+
 def _unwrap(raw) -> Iterator[dict]:
     """Yield the native EVE dict carried by one parsed value, if there is one."""
     if not isinstance(raw, dict):
         return
 
-    # Elasticsearch search hit: {"_index": "...", "fields": {"src_ip": ["..."], ...}}
-    # The complete original EVE JSON is stored as a string in fields.message[0].
-    if "_index" in raw and isinstance(raw.get("fields"), dict):
-        fields = raw["fields"]
+    # A whole Elasticsearch search response, as `curl .../_search` prints it:
+    # {"took": ..., "hits": {"total": ..., "hits": [hit, hit, ...]}}.
+    hits = raw.get("hits")
+    if isinstance(hits, dict) and isinstance(hits.get("hits"), list):
+        yield from _iter_parsed(hits["hits"])
+        return
+
+    # Elasticsearch search hit: {"_index": "...", "_source": {...}, "fields": {...}}.
+    # Kibana's export puts the flattened document in fields; the search API
+    # puts the document itself in _source; a Discover export has both.
+    source = raw.get("_source")
+    fields = raw.get("fields")
+    if "_index" in raw and (isinstance(fields, dict) or isinstance(source, dict)):
+        fields = fields if isinstance(fields, dict) else {}
+        source = source if isinstance(source, dict) else None
         # Flattened ES fields (excluding message) let normalize.py recover GeoIP
         # enrichment added by Logstash/Elasticsearch, which lives under key names
         # that are not EVE paths.
         es_fields = {k: _scalarize(v) for k, v in fields.items() if k != "message"}
 
-        messages = fields.get("message")
-        if messages and isinstance(messages, list):
-            try:
-                eve = json.loads(messages[0])
-                eve["_es_fields"] = es_fields
-                yield eve
-                return
-            except (*_PARSE_ERRORS, TypeError):
-                pass
+        # 1. The original EVE line, kept in message by Filebeat's Suricata module.
+        eve = _eve_from_message(fields.get("message"))
+        if eve is None and source is not None:
+            eve = _eve_from_message(source.get("message"))
+        if eve is not None:
+            eve["_es_fields"] = es_fields
+            yield eve
+            return
 
-        # No usable message — rebuild the event from the flat ES fields instead.
-        # Their dotted key names are reassembled into the nested shape the rest
-        # of the pipeline expects, so a truncated export still yields signature,
-        # severity, and rule metadata rather than only top-level fields.
+        # 2. The stored document itself. For anything that is not Suricata
+        # (UniFi CEF through Filebeat, a Kibana security alert) this is the
+        # complete event, in Elastic Common Schema field names.
+        if source is not None:
+            event = _expand_dotted(source)
+            event["_es_fields"] = es_fields
+            yield event
+            return
+
+        # 3. Only the flattened fields: rebuild the nesting from their dotted
+        # names, so a truncated export still yields signature, severity, and
+        # rule metadata rather than only top-level fields.
         event = _unflatten(es_fields)
         event["_es_fields"] = es_fields
         yield event

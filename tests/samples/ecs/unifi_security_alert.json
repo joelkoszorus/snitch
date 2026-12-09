@@ -1,0 +1,359 @@
+{
+  "_index": ".internal.alerts-security.alerts-default-000002",
+  "_id": "synth00000000000000000000000000000000000000000000000000000000000",
+  "_version": 1,
+  "_source": {
+    "kibana.alert.rule.execution.timestamp": "2026-11-20T05:46:09.329Z",
+    "kibana.alert.start": "2026-11-20T05:46:09.329Z",
+    "kibana.version": "9.5.5",
+    "kibana.alert.rule.name": "UniFi IDS/IPS alert",
+    "kibana.alert.rule.rule_id": "lab-unifi-ids-alert",
+    "kibana.alert.rule.category": "Custom Query Rule",
+    "kibana.alert.rule.parameters": {
+      "severity": "high",
+      "risk_score": 73,
+      "type": "query",
+      "language": "kuery",
+      "index": [
+        "filebeat-*"
+      ],
+      "query": "tags:unifi and event.kind:alert"
+    },
+    "@timestamp": "2026-11-20T05:43:26.971Z",
+    "cef": {
+      "severity": "7",
+      "extensions": {
+        "UNIFIcategory": "Security",
+        "UNIFIdeviceMac": "02:00:5e:00:00:01",
+        "UNIFIdeviceModel": "UCG-Fiber",
+        "UNIFIdeviceName": "gw-lab",
+        "UNIFIdeviceIp": "10.20.5.1",
+        "UNIFIdeviceVersion": "6.0.17",
+        "UNIFIhost": "gw-lab",
+        "transportProtocol": "TCP",
+        "sourcePort": 13695,
+        "destinationPort": 22,
+        "deviceAction": "allowed",
+        "applicationProtocol": "SSH",
+        "UNIFIrisk": "medium",
+        "UNIFIpolicyName": "Scanning Activity",
+        "UNIFIpolicyType": "IDS/IPS",
+        "UNIFIdirection": "outgoing",
+        "deviceInboundInterface": "LAN",
+        "destinationAddress": "172.16.0.100",
+        "UNIFIsrcZone": "Internal",
+        "UNIFItotalBytes": "66",
+        "UNIFItotalPackets": "1",
+        "UNIFIpacketsReceived": "0",
+        "UNIFIpacketsSent": "1",
+        "UNIFIbytesReceived": "0",
+        "UNIFIbytesSent": "66",
+        "UNIFIflowCount": "1",
+        "UNIFIflowId": "1000000001",
+        "UNIFIipsSessionId": "9000000000000001",
+        "UNIFIipsSignature": "ET SCAN Potential SSH Scan OUTBOUND",
+        "UNIFIipsSignatureId": "2003068",
+        "UNIFIutcTime": "2026-11-20T05:43:26.971Z",
+        "message": "A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected.",
+        "sourceAddress": "10.20.5.31"
+      },
+      "name": "Threat Detected",
+      "version": "0",
+      "device": {
+        "product": "UniFi Network",
+        "event_class_id": "200",
+        "vendor": "Ubiquiti",
+        "version": "10.6.109"
+      }
+    },
+    "destination": {
+      "port": 22,
+      "ip": "172.16.0.100"
+    },
+    "source": {
+      "port": 13695,
+      "ip": "10.20.5.31"
+    },
+    "message": "A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected.",
+    "network": {
+      "application": "SSH",
+      "transport": "tcp",
+      "community_id": "1:synthECS0000xxxxxxxxxxxxxxx="
+    },
+    "observer": {
+      "product": "UniFi Network",
+      "vendor": "Ubiquiti",
+      "version": "10.6.109"
+    },
+    "event": {
+      "severity": 7,
+      "code": "200",
+      "module": "cef",
+      "action": "threat-detected",
+      "category": [
+        "intrusion_detection",
+        "network"
+      ],
+      "type": [
+        "info"
+      ],
+      "dataset": "cef.log",
+      "original": "CEF:0|Ubiquiti|UniFi Network|10.6.109|200|Threat Detected|7|UNIFIcategory=Security UNIFIdeviceMac=02:00:5e:00:00:01 UNIFIdeviceModel=UCG-Fiber UNIFIdeviceName=gw-lab UNIFIdeviceIp=10.20.5.1 UNIFIdeviceVersion=6.0.17 UNIFIhost=gw-lab transportProtocol=TCP sourcePort=13695 destinationPort=22 deviceAction=allowed applicationProtocol=SSH UNIFIrisk=medium UNIFIpolicyName=Scanning Activity UNIFIpolicyType=IDS/IPS UNIFIdirection=outgoing deviceInboundInterface=LAN destinationAddress=172.16.0.100 UNIFIsrcZone=Internal UNIFItotalBytes=66 UNIFItotalPackets=1 UNIFIpacketsReceived=0 UNIFIpacketsSent=1 UNIFIbytesReceived=0 UNIFIbytesSent=66 UNIFIflowCount=1 UNIFIflowId=1000000001 UNIFIipsSessionId=9000000000000001 UNIFIipsSignature=ET SCAN Potential SSH Scan OUTBOUND UNIFIipsSignatureId=2003068 UNIFIutcTime=2026-11-20T05:43:26.971Z sourceAddress=10.20.5.31 msg=A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected."
+    },
+    "tags": [
+      "unifi",
+      "cef",
+      "forwarded"
+    ],
+    "kibana.alert.original_event.kind": "alert",
+    "kibana.alert.original_event.dataset": "cef.log",
+    "event.kind": "signal",
+    "kibana.alert.original_time": "2026-11-20T05:43:26.971Z",
+    "kibana.alert.status": "active",
+    "kibana.alert.workflow_status": "open",
+    "kibana.alert.reason": "intrusion_detection, network event with source 10.20.5.31:13695, destination 172.16.0.100:22, created high alert UniFi IDS/IPS alert.",
+    "kibana.alert.severity": "high",
+    "kibana.alert.risk_score": 73,
+    "kibana.alert.url": "https://siem.example/app/security/alerts/redirect/synth0000",
+    "kibana.alert.uuid": "synth00000000000000000000000000000000000000000000000000000000000"
+  },
+  "fields": {
+    "kibana.alert.rule.execution.timestamp": [
+      "2026-11-20T05:46:09.329Z"
+    ],
+    "kibana.alert.start": [
+      "2026-11-20T05:46:09.329Z"
+    ],
+    "kibana.version": [
+      "9.5.5"
+    ],
+    "kibana.alert.rule.name": [
+      "UniFi IDS/IPS alert"
+    ],
+    "kibana.alert.rule.rule_id": [
+      "lab-unifi-ids-alert"
+    ],
+    "kibana.alert.rule.category": [
+      "Custom Query Rule"
+    ],
+    "@timestamp": [
+      "2026-11-20T05:43:26.971Z"
+    ],
+    "cef.severity": [
+      "7"
+    ],
+    "cef.extensions.UNIFIcategory": [
+      "Security"
+    ],
+    "cef.extensions.UNIFIdeviceMac": [
+      "02:00:5e:00:00:01"
+    ],
+    "cef.extensions.UNIFIdeviceModel": [
+      "UCG-Fiber"
+    ],
+    "cef.extensions.UNIFIdeviceName": [
+      "gw-lab"
+    ],
+    "cef.extensions.UNIFIdeviceIp": [
+      "10.20.5.1"
+    ],
+    "cef.extensions.UNIFIdeviceVersion": [
+      "6.0.17"
+    ],
+    "cef.extensions.UNIFIhost": [
+      "gw-lab"
+    ],
+    "cef.extensions.transportProtocol": [
+      "TCP"
+    ],
+    "cef.extensions.sourcePort": [
+      13695
+    ],
+    "cef.extensions.destinationPort": [
+      22
+    ],
+    "cef.extensions.deviceAction": [
+      "allowed"
+    ],
+    "cef.extensions.applicationProtocol": [
+      "SSH"
+    ],
+    "cef.extensions.UNIFIrisk": [
+      "medium"
+    ],
+    "cef.extensions.UNIFIpolicyName": [
+      "Scanning Activity"
+    ],
+    "cef.extensions.UNIFIpolicyType": [
+      "IDS/IPS"
+    ],
+    "cef.extensions.UNIFIdirection": [
+      "outgoing"
+    ],
+    "cef.extensions.deviceInboundInterface": [
+      "LAN"
+    ],
+    "cef.extensions.destinationAddress": [
+      "172.16.0.100"
+    ],
+    "cef.extensions.UNIFIsrcZone": [
+      "Internal"
+    ],
+    "cef.extensions.UNIFItotalBytes": [
+      "66"
+    ],
+    "cef.extensions.UNIFItotalPackets": [
+      "1"
+    ],
+    "cef.extensions.UNIFIpacketsReceived": [
+      "0"
+    ],
+    "cef.extensions.UNIFIpacketsSent": [
+      "1"
+    ],
+    "cef.extensions.UNIFIbytesReceived": [
+      "0"
+    ],
+    "cef.extensions.UNIFIbytesSent": [
+      "66"
+    ],
+    "cef.extensions.UNIFIflowCount": [
+      "1"
+    ],
+    "cef.extensions.UNIFIflowId": [
+      "1000000001"
+    ],
+    "cef.extensions.UNIFIipsSessionId": [
+      "9000000000000001"
+    ],
+    "cef.extensions.UNIFIipsSignature": [
+      "ET SCAN Potential SSH Scan OUTBOUND"
+    ],
+    "cef.extensions.UNIFIipsSignatureId": [
+      "2003068"
+    ],
+    "cef.extensions.UNIFIutcTime": [
+      "2026-11-20T05:43:26.971Z"
+    ],
+    "cef.extensions.message": [
+      "A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected."
+    ],
+    "cef.extensions.sourceAddress": [
+      "10.20.5.31"
+    ],
+    "cef.name": [
+      "Threat Detected"
+    ],
+    "cef.version": [
+      "0"
+    ],
+    "cef.device.product": [
+      "UniFi Network"
+    ],
+    "cef.device.event_class_id": [
+      "200"
+    ],
+    "cef.device.vendor": [
+      "Ubiquiti"
+    ],
+    "cef.device.version": [
+      "10.6.109"
+    ],
+    "destination.port": [
+      22
+    ],
+    "destination.ip": [
+      "172.16.0.100"
+    ],
+    "source.port": [
+      13695
+    ],
+    "source.ip": [
+      "10.20.5.31"
+    ],
+    "message": [
+      "A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected."
+    ],
+    "network.application": [
+      "SSH"
+    ],
+    "network.transport": [
+      "tcp"
+    ],
+    "network.community_id": [
+      "1:synthECS0000xxxxxxxxxxxxxxx="
+    ],
+    "observer.product": [
+      "UniFi Network"
+    ],
+    "observer.vendor": [
+      "Ubiquiti"
+    ],
+    "observer.version": [
+      "10.6.109"
+    ],
+    "event.severity": [
+      7
+    ],
+    "event.code": [
+      "200"
+    ],
+    "event.module": [
+      "cef"
+    ],
+    "event.action": [
+      "threat-detected"
+    ],
+    "event.category": [
+      "intrusion_detection",
+      "network"
+    ],
+    "event.type": [
+      "info"
+    ],
+    "event.dataset": [
+      "cef.log"
+    ],
+    "event.original": [
+      "CEF:0|Ubiquiti|UniFi Network|10.6.109|200|Threat Detected|7|UNIFIcategory=Security UNIFIdeviceMac=02:00:5e:00:00:01 UNIFIdeviceModel=UCG-Fiber UNIFIdeviceName=gw-lab UNIFIdeviceIp=10.20.5.1 UNIFIdeviceVersion=6.0.17 UNIFIhost=gw-lab transportProtocol=TCP sourcePort=13695 destinationPort=22 deviceAction=allowed applicationProtocol=SSH UNIFIrisk=medium UNIFIpolicyName=Scanning Activity UNIFIpolicyType=IDS/IPS UNIFIdirection=outgoing deviceInboundInterface=LAN destinationAddress=172.16.0.100 UNIFIsrcZone=Internal UNIFItotalBytes=66 UNIFItotalPackets=1 UNIFIpacketsReceived=0 UNIFIpacketsSent=1 UNIFIbytesReceived=0 UNIFIbytesSent=66 UNIFIflowCount=1 UNIFIflowId=1000000001 UNIFIipsSessionId=9000000000000001 UNIFIipsSignature=ET SCAN Potential SSH Scan OUTBOUND UNIFIipsSignatureId=2003068 UNIFIutcTime=2026-11-20T05:43:26.971Z sourceAddress=10.20.5.31 msg=A network intrusion attempt from 10.20.5.31 to 172.16.0.100 has been detected."
+    ],
+    "tags": [
+      "unifi",
+      "cef",
+      "forwarded"
+    ],
+    "kibana.alert.original_event.kind": [
+      "alert"
+    ],
+    "kibana.alert.original_event.dataset": [
+      "cef.log"
+    ],
+    "event.kind": [
+      "signal"
+    ],
+    "kibana.alert.original_time": [
+      "2026-11-20T05:43:26.971Z"
+    ],
+    "kibana.alert.status": [
+      "active"
+    ],
+    "kibana.alert.workflow_status": [
+      "open"
+    ],
+    "kibana.alert.reason": [
+      "intrusion_detection, network event with source 10.20.5.31:13695, destination 172.16.0.100:22, created high alert UniFi IDS/IPS alert."
+    ],
+    "kibana.alert.severity": [
+      "high"
+    ],
+    "kibana.alert.risk_score": [
+      73
+    ],
+    "kibana.alert.url": [
+      "https://siem.example/app/security/alerts/redirect/synth0000"
+    ],
+    "kibana.alert.uuid": [
+      "synth00000000000000000000000000000000000000000000000000000000000"
+    ]
+  }
+}

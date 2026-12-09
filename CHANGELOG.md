@@ -17,6 +17,16 @@ changes are listed under **Changed** and marked as such.
 - Wildcards in paths are expanded by snitch itself when nothing has that literal
   name, so `eve.json*` works in PowerShell as it does in bash.
 - `-` can stand among other paths to read stdin at that point.
+- IDS alerts in Elastic Common Schema, not only Suricata EVE: UniFi CyberSecure
+  alerts indexed by Filebeat's CEF module, and Kibana security alerts raised on
+  them. UniFi's risk `high`, `medium` and `low` read as severity 1, 2 and 3.
+- A whole Elasticsearch `_search` response can be read or piped in, and a hit's
+  `_source` is used when its `message` is not an EVE line.
+- An **Action** row (`allowed` or `blocked`) on alerts, from Suricata's
+  `alert.action` or UniFi's IPS action.
+- **Source Host** and **Destination Host** rows, and a **Suspicious Host** IOC,
+  when the sensor names a host. UniFi sends a recognised client's name instead
+  of its address; `--summary` groups by the name when there is no address.
 
 ### Changed
 
@@ -26,6 +36,10 @@ changes are listed under **Changed** and marked as such.
 - **Output change:** warnings about a malformed line name the file it was in
   (`Warning: eve.json: skipping malformed JSON on line 3: ...`).
 - A directory given as a path is read rather than rejected.
+- **Output change:** Network Direction follows the sensor's own
+  `network.direction` (or UniFi's direction) when it records one.
+- **Output change:** new Key Detail columns in CSV and keys in JSON: `Action`,
+  `Source Host`, `Destination Host`.
 
 ## [0.2.0] - 2026-12-08
 

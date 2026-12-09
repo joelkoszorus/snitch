@@ -9,13 +9,14 @@ just a file.
 | --- | --- | --- | --- |
 | `kibana/` | 12 Elasticsearch search hits exported from Kibana, as JSON arrays | The ES-hit unwrapping path: EVE recovered from `fields.message`, or rebuilt from flat dotted keys, plus Logstash GeoIP enrichment | `test_samples.py` |
 | `eve/` | 8 synthesized native NDJSON files, one per event type plus a mixed session | The streaming loader and every extractor beyond `alert` | `test_eve_samples.py` |
+| `ecs/` | 2 synthesized UniFi CyberSecure documents in Elastic Common Schema: a Kibana security alert as Kibana's Inspect view shows it, and a Filebeat search response holding two IDS events and a firewall line | Alerts that never were EVE: `_source` and dotted-key unwrapping, search responses, and the UniFi field mapping | `test_ecs.py`, `test_samples.py` |
 | `real/` | One genuine honeypot capture, vendored under MIT | The assumptions only real data breaks: no `community_id`, no rule metadata, naive timestamps, SSH with no HASSH | `test_real_corpus.py`, `test_samples.py` |
 | `malformed/` | 7 damaged or hostile inputs | That the loader degrades with a warning rather than a traceback | `test_malformed.py` |
 | `large/` | 5,000 alerts, gzipped | That memory stays flat as event count grows | `test_scale.py` |
 
 ## Two kinds of data, on purpose
 
-**Synthesized** fixtures (`eve/`, `malformed/`, `large/`) are written to reach a
+**Synthesized** fixtures (`eve/`, `ecs/`, `malformed/`, `large/`) are written to reach a
 specific code path, so they are precise, deterministic, and easy to reason
 about when a test fails. Their field names come from the Suricata EVE JSON
 schema documentation.

@@ -28,6 +28,7 @@ def extract(norm: dict) -> dict:
     net = network_iocs(norm, ctx)
     iocs = prune({
         "Suspicious IP": net["Suspicious IP"],
+        "Suspicious Host": net["Suspicious Host"],
         "Domain":        norm.get("http_hostname"),
         "URL Path":      norm.get("http_url"),
         "User-Agent":    norm.get("http_user_agent"),

@@ -60,6 +60,7 @@ def extract(norm: dict) -> dict:
     net = network_iocs(norm, ctx)
     iocs = prune({
         "Suspicious IP": net["Suspicious IP"],
+        "Suspicious Host": net["Suspicious Host"],
         **software,
         "GeoIP Country": net["GeoIP Country"],
         "GeoIP City":    net["GeoIP City"],

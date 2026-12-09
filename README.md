@@ -15,6 +15,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
 - Parse Suricata EVE JSON from files, whole log directories, or stdin, gzip-compressed or not
 - Extract structured **Key Details** per alert event:
   - Alert signature, signature ID (SID), category, and severity
+  - Action - `allowed` or `blocked`, when an inline IPS recorded what it did
   - Rule severity and confidence from the rule author's own metadata
   - **CISA KEV** flag - surfaced when the rule is tagged as a known-exploited vulnerability
   - CVE identifier, normalized from Suricata's `CVE_2021_41773` to `CVE-2021-41773`
@@ -22,7 +23,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - Attack target and affected product
   - Time observed, network direction (`Inbound`, `Outbound`, `Internal` between two private
     hosts, or `External` between two public ones), the packet direction Suricata recorded,
-    the full 5-tuple, and application protocol
+    the full 5-tuple with host names where the sensor knows them, and application protocol
   - Flow byte counts in each direction - useful for spotting exfil and beaconing
 - Extract **IOCs** where available (missing fields are silently skipped):
   - Suspicious IP - the external peer, whichever end of the flow it is on. Suricata's `direction` field only says which way the triggering packet travelled, so it is used to tell the client from the server, and the address ranges decide which peer is external. RFC1918 and the carrier-grade NAT range
@@ -51,6 +52,9 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
     peer's banner and HASSH become the IOCs, so a brute force names the
     attacker's tool and a reverse tunnel names the server it reached
 - Accepts native Suricata EVE NDJSON **and** Elasticsearch/Kibana export format
+- Reads IDS alerts that reach Elasticsearch in Elastic Common Schema rather than as EVE,
+  such as UniFi CyberSecure's Suricata-based IPS sent as CEF through Filebeat, and the Kibana
+  security alerts raised on them
 - Handles single events or multi-event JSON arrays — paste directly from Kibana
 - Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory.
   The same holds for a rotated `eve.json.1.gz` and for a pipe such as `zcat` or `tail -f`
@@ -183,12 +187,28 @@ snitch C:\suricata\log\eve.json* --type dns --summary
 | Format | Description | Memory |
 | --- | --- | --- |
 | Native EVE NDJSON | One JSON object per line from `/var/log/suricata/eve.json` | Streamed line by line - constant regardless of file size |
-| Elasticsearch hit | `{"_index": ..., "fields": {...}}` - raw EVE is extracted from `fields.message`, or rebuilt from the flat dotted field names when `message` is missing or truncated | Streamed when NDJSON, buffered when wrapped in an array |
-| JSON array | Array of either of the above | Read whole; a JSON array cannot be parsed incrementally |
+| Elasticsearch hit | `{"_index": ..., "_source": {...}, "fields": {...}}` - raw EVE is extracted from `message`; otherwise the stored `_source` document is read, or the event is rebuilt from the flat dotted field names in `fields` | Streamed when NDJSON, buffered when wrapped in an array |
+| Search response | `{"hits": {"hits": [...]}}` as the Elasticsearch `_search` API returns it, so a query can be piped straight in | Read whole |
+| JSON array | Array of any of the above | Read whole; a JSON array cannot be parsed incrementally |
 | Pretty-printed object | A single event spanning multiple lines | Read whole |
 
 Input shape is detected automatically from the first non-whitespace character, so no flag is
-needed. Any of these shapes may also be gzip-compressed, on a file or on stdin. A `.gz` cut
+needed.
+
+An Elasticsearch document need not be Suricata EVE. An IDS event in Elastic Common Schema,
+such as a UniFi CyberSecure alert that Filebeat's CEF module indexed, or a Kibana security
+alert raised on one, is read as an alert: the signature, SID and category come from `rule.*`
+or UniFi's CEF fields, and the event time from `kibana.alert.original_time` rather than the
+moment the Kibana rule ran. UniFi reports a risk level instead of a severity, and `high`,
+`medium` and `low` are read as Suricata severities 1, 2 and 3, which is how they line up with
+the rule's priority. Where the sensor records the network direction itself it is believed for
+the label, since it knows its own interfaces. When UniFi recognises a client it sends the
+client's name instead of its address, and that name is shown as the Source Host. Kibana
+alerts from rules that are not IDS signatures, such as a new client joining, are left out.
+
+```bash
+curl -s -u "$ES_USER" "https://localhost:9200/filebeat-*/_search?size=100&q=event.kind:alert" | snitch - --summary
+``` Any of these shapes may also be gzip-compressed, on a file or on stdin. A `.gz` cut
 short, such as a rotation interrupted mid-compression, yields every event before the damage
 and a warning.
 
@@ -242,6 +262,7 @@ KEY DETAILS
   Signature ID:          2034125
   Category:              Attempted Administrator Privilege Gain
   Severity:              1
+  Action:                allowed
   Rule Severity:         Major
   Confidence:            High
   Known Exploited:       Yes (CISA KEV)
@@ -384,8 +405,10 @@ snitch tests/samples/eve/fileinfo_dropper.ndjson --type fileinfo --limit 1 --for
       "Network Direction": "Inbound",
       "Packet Direction": null,
       "Source IP": "185.220.101.60",
+      "Source Host": null,
       "Source Port": 45300,
       "Destination IP": "10.20.5.10",
+      "Destination Host": null,
       "Destination Port": 80,
       "Protocol": "TCP",
       "App Protocol": "http"
@@ -469,9 +492,9 @@ snitch tests/samples/eve/flow_exfil.ndjson --type flow --limit 2 --format csv
 ```
 
 ```csv
-Event Type,Timestamp,Flow State,Close Reason,Age (s),Flow Start,Flow End,Packets To Server,Packets To Client,Bytes To Server,Bytes To Client,Total Bytes,Egress Ratio,Time Observed,Network Direction,Packet Direction,Source IP,Source Port,Destination IP,Destination Port,Protocol,App Protocol,Suspicious IP,Community ID
-flow,2026-03-11T09:00:00.335100+0000,closed,timeout,191,2026-03-11T04:00:00.000000+0000,2026-03-11T04:03:11.000000+0000,14,18,1240,8820,10060,,2026-03-11T09:00:00.335100+0000,Outbound,,10.20.5.31,55000,185.220.101.47,8443,TCP,,185.220.101.47,1:synthEVE0300xxxxxxxx=
-flow,2026-03-11T09:01:07.336217+0000,closed,timeout,192,2026-03-11T04:01:00.000000+0000,2026-03-11T04:04:11.000000+0000,11,15,980,6402,7382,,2026-03-11T09:01:07.336217+0000,Outbound,,10.20.5.31,55001,185.220.101.47,443,TCP,tls,185.220.101.47,1:synthEVE0301xxxxxxxx=
+Event Type,Timestamp,Flow State,Close Reason,Age (s),Flow Start,Flow End,Packets To Server,Packets To Client,Bytes To Server,Bytes To Client,Total Bytes,Egress Ratio,Time Observed,Network Direction,Packet Direction,Source IP,Source Host,Source Port,Destination IP,Destination Host,Destination Port,Protocol,App Protocol,Suspicious IP,Community ID
+flow,2026-03-11T09:00:00.335100+0000,closed,timeout,191,2026-03-11T04:00:00.000000+0000,2026-03-11T04:03:11.000000+0000,14,18,1240,8820,10060,,2026-03-11T09:00:00.335100+0000,Outbound,,10.20.5.31,,55000,185.220.101.47,,8443,TCP,,185.220.101.47,1:synthEVE0300xxxxxxxx=
+flow,2026-03-11T09:01:07.336217+0000,closed,timeout,192,2026-03-11T04:01:00.000000+0000,2026-03-11T04:04:11.000000+0000,11,15,980,6402,7382,,2026-03-11T09:01:07.336217+0000,Outbound,,10.20.5.31,,55001,185.220.101.47,,443,TCP,tls,185.220.101.47,1:synthEVE0301xxxxxxxx=
 ```
 
 Egress Ratio is empty on both rows above because these are ordinary sessions. It is only
@@ -531,11 +554,13 @@ snitch/
 │   ├── samples/              # sample corpus - see tests/samples/README.md
 │   │   ├── kibana/           # elasticsearch/kibana exports
 │   │   ├── eve/              # synthesized native NDJSON, one file per event type
+│   │   ├── ecs/              # synthesized UniFi alerts in ECS, from Filebeat and Kibana
 │   │   ├── real/             # vendored honeypot capture (MIT, see PROVENANCE.md)
 │   │   ├── malformed/        # damaged and hostile input
 │   │   └── large/            # gzipped 5,000-event log for the memory tests
 │   ├── test_alert_extractor.py
 │   ├── test_cli.py
+│   ├── test_ecs.py           # IDS alerts in Elastic Common Schema (UniFi, Kibana)
 │   ├── test_eve_samples.py   # every non-alert event type extracts and renders
 │   ├── test_formatter.py
 │   ├── test_inputs.py        # several files, log directories, and wildcards
@@ -564,6 +589,7 @@ rather than by where the data came from:
 | --- | --- | --- |
 | `kibana/` | Elasticsearch/Kibana exports | The ES-hit unwrapping path and Logstash GeoIP enrichment |
 | `eve/` | Synthesized native NDJSON, one file per event type | The streaming loader and every extractor beyond `alert` |
+| `ecs/` | Synthesized UniFi IDS alerts in Elastic Common Schema: a Kibana security alert and a Filebeat search response | Alerts that never were EVE, and the `_source`, dotted-key and search-response unwrapping |
 | `real/` | A genuine honeypot capture, vendored under MIT | The assumptions only real data breaks |
 | `malformed/` | Truncated, BOM-prefixed, and non-UTF-8 input | That damaged input degrades with a warning rather than a traceback |
 | `large/` | 5,000 alerts, gzipped | That memory stays flat as event count grows |

@@ -54,29 +54,107 @@ def _meta(event: dict, key: str):
     )
 
 
+# UniFi CyberSecure reports a risk level where Suricata reports a severity.
+# It follows the rule's priority (ET SCAN rules are priority 2 and arrive as
+# "medium"), so it maps straight back onto Suricata's inverted scale.
+_RISK_SEVERITY = {"high": 1, "medium": 2, "low": 3}
+
+
+def _risk_severity(risk):
+    """Suricata severity for a UniFi risk level, or None when there is none."""
+    return _RISK_SEVERITY.get(risk.strip().lower()) if isinstance(risk, str) else None
+
+
+def _as_int(value):
+    """An all-digit string as an int. CEF carries every number as text."""
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    return value
+
+
+def _upper(value):
+    return value.upper() if isinstance(value, str) else value
+
+
+def _lower(value):
+    return value.lower() if isinstance(value, str) else value
+
+
+def _ecs_event_type(event: dict):
+    """The EVE event_type of a document written in Elastic Common Schema.
+
+    Sources other than Suricata's own EVE output (UniFi CyberSecure through
+    Filebeat's CEF module, or a Kibana security alert raised on one) carry no
+    event_type. An intrusion-detection event naming the rule it tripped is an
+    alert in every sense snitch cares about. Everything else is left alone
+    rather than guessed at: a Kibana alert from a rule that is not an IDS
+    signature, such as "unknown client joined", is not one.
+    """
+    if _get(event, "cef.extensions.UNIFIipsSignature"):
+        return "alert"
+    categories = _get(event, "event.category")
+    if not isinstance(categories, list):
+        categories = [categories]
+    if "intrusion_detection" in categories and _get(event, "rule.name"):
+        return "alert"
+    return None
+
+
 def normalize(event: dict) -> dict:
     """Return a flat dict with stable keys regardless of EVE variant (native vs ECS/Filebeat)."""
     return {
         # Top-level metadata
-        "event_type": _get(event, "event_type", "suricata.eve.event_type"),
-        "timestamp":  _get(event, "timestamp",  "suricata.eve.timestamp", "@timestamp"),
+        "event_type": (
+            _get(event, "event_type", "suricata.eve.event_type")
+            or _ecs_event_type(event)
+        ),
+        # On a Kibana security alert, @timestamp is when the detection rule
+        # ran, minutes after the event; original_time is when it happened.
+        "timestamp":  _get(event, "timestamp", "suricata.eve.timestamp",
+                           "kibana.alert.original_time", "@timestamp"),
         # Network 5-tuple
-        "src_ip":    _get(event, "src_ip",   "suricata.eve.src_ip",   "source.ip"),
+        "src_ip":    _get(event, "src_ip", "suricata.eve.src_ip", "source.ip",
+                          "cef.extensions.sourceAddress"),
         "src_port":  _get(event, "src_port",  "suricata.eve.src_port",  "source.port"),
-        "dest_ip":   _get(event, "dest_ip",   "suricata.eve.dest_ip",   "destination.ip"),
+        "dest_ip":   _get(event, "dest_ip", "suricata.eve.dest_ip", "destination.ip",
+                          "cef.extensions.destinationAddress"),
         "dest_port": _get(event, "dest_port", "suricata.eve.dest_port", "destination.port"),
-        "proto":     _get(event, "proto",     "suricata.eve.proto",     "network.transport"),
+        # ECS writes the transport in lower case ("tcp"); EVE in upper.
+        # The name the sensor knows a host by: ECS source.domain, or the
+        # alias (else hostname) UniFi has for a client it recognises. When
+        # UniFi recognises a client it sends this instead of the address,
+        # in the structured fields and the message alike, so for those
+        # alerts the name is all there is.
+        "src_hostname":  _get(event, "source.domain", "cef.extensions.UNIFIsrcClientAlias",
+                              "cef.extensions.UNIFIsrcClientHostname"),
+        "dest_hostname": _get(event, "destination.domain", "cef.extensions.UNIFIdstClientAlias",
+                              "cef.extensions.UNIFIdstClientHostname"),
+        "proto":     _upper(_get(event, "proto", "suricata.eve.proto", "network.transport")),
         # Direction — top-level field in native EVE; also check legacy paths
         "flow_direction": _get(event, "direction", "flow.direction", "suricata.eve.flow.direction"),
         # Who opened the flow. Suricata 7 records it on alerts, where src_ip is
         # the triggering packet's source and so is the server on a to_client hit.
         "flow_src_ip": _get(event, "flow.src_ip", "suricata.eve.flow.src_ip"),
+        # Which way the flow crossed the network edge, when the sensor itself
+        # says so. Unlike EVE's packet direction above, this is the answer.
+        "network_direction": _get(event, "network.direction", "cef.extensions.UNIFIdirection"),
         # Alert fields
-        "alert_signature":  _get(event, "alert.signature",  "suricata.eve.alert.signature"),
-        "alert_category":   _get(event, "alert.category",   "suricata.eve.alert.category"),
-        "alert_severity":   _get(event, "alert.severity",   "suricata.eve.alert.severity"),
-        "alert_signature_id": (
-            _get(event, "alert.signature_id", "suricata.eve.alert.signature_id")
+        # rule.* is where ECS puts the signature that fired; UniFi's CEF
+        # extensions carry it too, and they are all a Kibana alert keeps.
+        "alert_signature":  _get(event, "alert.signature", "suricata.eve.alert.signature",
+                                 "rule.name", "cef.extensions.UNIFIipsSignature"),
+        "alert_category":   _get(event, "alert.category", "suricata.eve.alert.category",
+                                 "rule.category", "cef.extensions.UNIFIpolicyName"),
+        "alert_severity":   (
+            _get(event, "alert.severity", "suricata.eve.alert.severity")
+            or _risk_severity(_get(event, "unifi.ips.risk", "cef.extensions.UNIFIrisk"))
+        ),
+        # Whether an IPS stopped it, which decides how urgent the alert is.
+        "alert_action":     _get(event, "alert.action", "suricata.eve.alert.action",
+                                 "unifi.ips.action", "cef.extensions.deviceAction"),
+        "alert_signature_id": _as_int(
+            _get(event, "alert.signature_id", "suricata.eve.alert.signature_id",
+                 "rule.id", "cef.extensions.UNIFIipsSignatureId")
             or _get_es(event, "alert.signature_id")
         ),
         # Correlation keys — community_id is the pivot into Zeek/Arkime/Elastic.
@@ -87,6 +165,8 @@ def normalize(event: dict) -> dict:
         "app_proto": (
             _get(event, "app_proto", "suricata.eve.app_proto")
             or _get_es(event, "app_proto")
+            # ECS names the application in its own case ("SSH"); EVE in lower.
+            or _lower(_get(event, "network.application"))
         ),
         # HTTP fields
         "http_hostname":   _get(event, "http.hostname",    "suricata.eve.http.hostname"),
@@ -159,10 +239,15 @@ def normalize(event: dict) -> dict:
         "alert_mitre_technique_id":   _meta(event, "mitre_technique_id"),
         "alert_mitre_technique_name": _meta(event, "mitre_technique_name"),
         # Flow volume — useful for spotting exfil and beaconing.
-        "flow_bytes_toserver": _get(event, "flow.bytes_toserver", "suricata.eve.flow.bytes_toserver"),
-        "flow_bytes_toclient": _get(event, "flow.bytes_toclient", "suricata.eve.flow.bytes_toclient"),
-        "flow_pkts_toserver": _get(event, "flow.pkts_toserver", "suricata.eve.flow.pkts_toserver"),
-        "flow_pkts_toclient": _get(event, "flow.pkts_toclient", "suricata.eve.flow.pkts_toclient"),
+        # UniFi counts from the source's side: what it sent went to the server.
+        "flow_bytes_toserver": _as_int(_get(event, "flow.bytes_toserver", "suricata.eve.flow.bytes_toserver",
+                                            "source.bytes", "cef.extensions.UNIFIbytesSent")),
+        "flow_bytes_toclient": _as_int(_get(event, "flow.bytes_toclient", "suricata.eve.flow.bytes_toclient",
+                                            "destination.bytes", "cef.extensions.UNIFIbytesReceived")),
+        "flow_pkts_toserver": _as_int(_get(event, "flow.pkts_toserver", "suricata.eve.flow.pkts_toserver",
+                                           "source.packets", "cef.extensions.UNIFIpacketsSent")),
+        "flow_pkts_toclient": _as_int(_get(event, "flow.pkts_toclient", "suricata.eve.flow.pkts_toclient",
+                                           "destination.packets", "cef.extensions.UNIFIpacketsReceived")),
         "flow_state":  _get(event, "flow.state",  "suricata.eve.flow.state"),
         "flow_reason": _get(event, "flow.reason", "suricata.eve.flow.reason"),
         "flow_age":    _get(event, "flow.age",    "suricata.eve.flow.age"),

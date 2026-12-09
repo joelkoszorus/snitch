@@ -24,6 +24,7 @@ def extract(norm: dict) -> dict:
     net = network_iocs(norm, ctx)
     iocs = prune({
         "Suspicious IP": net["Suspicious IP"],
+        "Suspicious Host": net["Suspicious Host"],
         "Domain":        norm.get("tls_sni"),
         # JA3 outlives domain and address rotation, so it is the durable IOC here.
         "JA3 Hash":      norm.get("tls_ja3"),

@@ -1,0 +1,277 @@
+{
+  "took": 3,
+  "timed_out": false,
+  "_shards": {
+    "total": 1,
+    "successful": 1,
+    "skipped": 0,
+    "failed": 0
+  },
+  "hits": {
+    "total": {
+      "value": 3,
+      "relation": "eq"
+    },
+    "max_score": 1.0,
+    "hits": [
+      {
+        "_index": ".ds-filebeat-9.5.5-2026.11.21-000049",
+        "_id": "synthECShit0000",
+        "_score": 1.0,
+        "_source": {
+          "@timestamp": "2026-11-21T09:12:44.208Z",
+          "cef": {
+            "severity": "7",
+            "extensions": {
+              "UNIFIcategory": "Security",
+              "UNIFIdeviceMac": "02:00:5e:00:00:01",
+              "UNIFIdeviceModel": "UCG-Fiber",
+              "UNIFIdeviceName": "gw-lab",
+              "UNIFIdeviceIp": "10.20.5.1",
+              "UNIFIdeviceVersion": "6.0.17",
+              "UNIFIhost": "gw-lab",
+              "transportProtocol": "TCP",
+              "sourcePort": 51544,
+              "destinationPort": 443,
+              "deviceAction": "blocked",
+              "applicationProtocol": "HTTPS",
+              "UNIFIrisk": "high",
+              "UNIFIpolicyName": "Botnets and Threat Intelligence",
+              "UNIFIpolicyType": "IDS/IPS",
+              "UNIFIdirection": "incoming",
+              "deviceInboundInterface": "WAN",
+              "destinationAddress": "10.20.5.10",
+              "UNIFIsrcZone": "External",
+              "UNIFItotalBytes": "60",
+              "UNIFItotalPackets": "1",
+              "UNIFIpacketsReceived": "0",
+              "UNIFIpacketsSent": "1",
+              "UNIFIbytesReceived": "0",
+              "UNIFIbytesSent": "60",
+              "UNIFIflowCount": "1",
+              "UNIFIflowId": "1000000001",
+              "UNIFIipsSessionId": "9000000000000001",
+              "UNIFIipsSignature": "ET DROP Dshield Block Listed Source",
+              "UNIFIipsSignatureId": "2402000",
+              "UNIFIutcTime": "2026-11-21T09:12:44.208Z",
+              "message": "A network intrusion attempt from 185.220.101.47 to 10.20.5.10 has been detected.",
+              "sourceAddress": "185.220.101.47"
+            },
+            "name": "Threat Detected",
+            "version": "0",
+            "device": {
+              "product": "UniFi Network",
+              "event_class_id": "200",
+              "vendor": "Ubiquiti",
+              "version": "10.6.109"
+            }
+          },
+          "destination": {
+            "port": 443,
+            "ip": "10.20.5.10"
+          },
+          "source": {
+            "port": 51544,
+            "ip": "185.220.101.47"
+          },
+          "message": "A network intrusion attempt from 185.220.101.47 to 10.20.5.10 has been detected.",
+          "network": {
+            "application": "HTTPS",
+            "transport": "tcp",
+            "community_id": "1:synthECS0001xxxxxxxxxxxxxxx=",
+            "direction": "inbound"
+          },
+          "observer": {
+            "product": "UniFi Network",
+            "vendor": "Ubiquiti",
+            "version": "10.6.109"
+          },
+          "event": {
+            "severity": 7,
+            "code": "200",
+            "module": "cef",
+            "action": "threat-detected",
+            "category": [
+              "intrusion_detection",
+              "network"
+            ],
+            "type": [
+              "info"
+            ],
+            "dataset": "cef.log",
+            "kind": "alert",
+            "original": "CEF:0|Ubiquiti|UniFi Network|10.6.109|200|Threat Detected|7|UNIFIcategory=Security UNIFIdeviceMac=02:00:5e:00:00:01 UNIFIdeviceModel=UCG-Fiber UNIFIdeviceName=gw-lab UNIFIdeviceIp=10.20.5.1 UNIFIdeviceVersion=6.0.17 UNIFIhost=gw-lab transportProtocol=TCP sourcePort=51544 destinationPort=443 deviceAction=blocked applicationProtocol=HTTPS UNIFIrisk=high UNIFIpolicyName=Botnets and Threat Intelligence UNIFIpolicyType=IDS/IPS UNIFIdirection=incoming deviceInboundInterface=WAN destinationAddress=10.20.5.10 UNIFIsrcZone=External UNIFItotalBytes=60 UNIFItotalPackets=1 UNIFIpacketsReceived=0 UNIFIpacketsSent=1 UNIFIbytesReceived=0 UNIFIbytesSent=60 UNIFIflowCount=1 UNIFIflowId=1000000001 UNIFIipsSessionId=9000000000000001 UNIFIipsSignature=ET DROP Dshield Block Listed Source UNIFIipsSignatureId=2402000 UNIFIutcTime=2026-11-21T09:12:44.208Z sourceAddress=185.220.101.47 msg=A network intrusion attempt from 185.220.101.47 to 10.20.5.10 has been detected."
+          },
+          "tags": [
+            "unifi",
+            "cef",
+            "forwarded"
+          ],
+          "rule": {
+            "name": "ET DROP Dshield Block Listed Source",
+            "id": "2402000",
+            "category": "Botnets and Threat Intelligence",
+            "ruleset": "IDS/IPS"
+          },
+          "unifi": {
+            "ips": {
+              "action": "blocked",
+              "risk": "high",
+              "session_id": "9000000000000001",
+              "src_zone": "External"
+            }
+          }
+        }
+      },
+      {
+        "_index": ".ds-filebeat-9.5.5-2026.11.22-000051",
+        "_id": "synthECShit0001",
+        "_score": 1.0,
+        "_source": {
+          "@timestamp": "2026-11-22T03:25:21.016Z",
+          "cef": {
+            "severity": "7",
+            "extensions": {
+              "UNIFIcategory": "Security",
+              "UNIFIdeviceMac": "02:00:5e:00:00:01",
+              "UNIFIdeviceModel": "UCG-Fiber",
+              "UNIFIdeviceName": "gw-lab",
+              "UNIFIdeviceIp": "10.20.5.1",
+              "UNIFIdeviceVersion": "6.0.17",
+              "UNIFIhost": "gw-lab",
+              "transportProtocol": "UDP",
+              "sourcePort": 56715,
+              "destinationPort": 53,
+              "deviceAction": "allowed",
+              "applicationProtocol": "DNS",
+              "UNIFIrisk": "medium",
+              "UNIFIpolicyName": "DNS",
+              "UNIFIpolicyType": "IDS/IPS",
+              "UNIFIdirection": "internal",
+              "deviceInboundInterface": "WAN",
+              "destinationAddress": "10.20.5.1",
+              "UNIFIsrcZone": "External",
+              "UNIFItotalBytes": "72",
+              "UNIFItotalPackets": "1",
+              "UNIFIpacketsReceived": "0",
+              "UNIFIpacketsSent": "1",
+              "UNIFIbytesReceived": "0",
+              "UNIFIbytesSent": "72",
+              "UNIFIflowCount": "1",
+              "UNIFIflowId": "1000000001",
+              "UNIFIipsSessionId": "9000000000000001",
+              "UNIFIipsSignature": "ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
+              "UNIFIipsSignatureId": "2014169",
+              "UNIFIutcTime": "2026-11-22T03:25:21.016Z",
+              "message": "A network intrusion attempt from LAB-DESKTOP 0a:1b to 10.20.5.1 has been detected.",
+              "UNIFIsrcClientHostname": "LAB-DESKTOP 0a:1b",
+              "UNIFIsrcClientMac": "02:00:5e:00:00:42"
+            },
+            "name": "Threat Detected",
+            "version": "0",
+            "device": {
+              "product": "UniFi Network",
+              "event_class_id": "200",
+              "vendor": "Ubiquiti",
+              "version": "10.6.109"
+            }
+          },
+          "destination": {
+            "port": 53,
+            "ip": "10.20.5.1"
+          },
+          "source": {
+            "port": 56715
+          },
+          "message": "A network intrusion attempt from LAB-DESKTOP 0a:1b to 10.20.5.1 has been detected.",
+          "network": {
+            "application": "DNS",
+            "transport": "udp",
+            "direction": "inbound"
+          },
+          "observer": {
+            "product": "UniFi Network",
+            "vendor": "Ubiquiti",
+            "version": "10.6.109"
+          },
+          "event": {
+            "severity": 7,
+            "code": "200",
+            "module": "cef",
+            "action": "threat-detected",
+            "category": [
+              "intrusion_detection",
+              "network"
+            ],
+            "type": [
+              "info"
+            ],
+            "dataset": "cef.log",
+            "kind": "alert",
+            "original": "CEF:0|Ubiquiti|UniFi Network|10.6.109|200|Threat Detected|7|UNIFIcategory=Security UNIFIdeviceMac=02:00:5e:00:00:01 UNIFIdeviceModel=UCG-Fiber UNIFIdeviceName=gw-lab UNIFIdeviceIp=10.20.5.1 UNIFIdeviceVersion=6.0.17 UNIFIhost=gw-lab transportProtocol=UDP sourcePort=56715 destinationPort=53 deviceAction=allowed applicationProtocol=DNS UNIFIrisk=medium UNIFIpolicyName=DNS UNIFIpolicyType=IDS/IPS UNIFIdirection=internal deviceInboundInterface=WAN destinationAddress=10.20.5.1 UNIFIsrcZone=External UNIFItotalBytes=72 UNIFItotalPackets=1 UNIFIpacketsReceived=0 UNIFIpacketsSent=1 UNIFIbytesReceived=0 UNIFIbytesSent=72 UNIFIflowCount=1 UNIFIflowId=1000000001 UNIFIipsSessionId=9000000000000001 UNIFIipsSignature=ET DNS Query for .su TLD (Soviet Union) Often Malware Related UNIFIipsSignatureId=2014169 UNIFIutcTime=2026-11-22T03:25:21.016Z UNIFIsrcClientHostname=LAB-DESKTOP 0a:1b UNIFIsrcClientMac=02:00:5e:00:00:42 msg=A network intrusion attempt from LAB-DESKTOP 0a:1b to 10.20.5.1 has been detected."
+          },
+          "tags": [
+            "unifi",
+            "cef",
+            "forwarded"
+          ],
+          "rule": {
+            "name": "ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
+            "id": "2014169",
+            "category": "DNS",
+            "ruleset": "IDS/IPS"
+          },
+          "unifi": {
+            "ips": {
+              "action": "allowed",
+              "risk": "medium",
+              "session_id": "9000000000000001",
+              "src_zone": "External"
+            }
+          }
+        }
+      },
+      {
+        "_index": ".ds-filebeat-9.5.5-2026.11.21-000049",
+        "_id": "synthECShit0002",
+        "_score": 1.0,
+        "_source": {
+          "@timestamp": "2026-11-21T09:12:45.000Z",
+          "source": {
+            "ip": "10.20.5.31",
+            "port": 50112,
+            "mac": "02:00:5e:00:00:31"
+          },
+          "destination": {
+            "ip": "93.184.215.14",
+            "port": 443
+          },
+          "network": {
+            "transport": "tcp",
+            "direction": "outbound",
+            "bytes": 60,
+            "packets": 1,
+            "community_id": "1:synthECS0002xxxxxxxxxxxxxxx="
+          },
+          "rule": {
+            "id": "30000",
+            "name": "Allow All Outbound"
+          },
+          "event": {
+            "kind": "event",
+            "category": [
+              "network"
+            ],
+            "action": "allow",
+            "dataset": "unifi.firewall",
+            "module": "unifi"
+          },
+          "tags": [
+            "unifi",
+            "firewall"
+          ]
+        }
+      }
+    ]
+  }
+}

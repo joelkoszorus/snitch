@@ -30,6 +30,8 @@ def extract(norm: dict) -> dict:
         "Signature ID":      norm.get("alert_signature_id"),
         "Category":          norm.get("alert_category"),
         "Severity":          norm.get("alert_severity"),
+        # allowed or blocked: whether an IPS stopped it decides the urgency.
+        "Action":            norm.get("alert_action"),
         "Rule Severity":     flatten(norm.get("alert_signature_severity")),
         "Confidence":        flatten(norm.get("alert_confidence")),
         # Only surfaced when true — a "No" on every benign alert would be noise.
@@ -49,6 +51,7 @@ def extract(norm: dict) -> dict:
     net = network_iocs(norm, ctx)
     iocs = prune({
         "Suspicious IP":   net["Suspicious IP"],
+        "Suspicious Host": net["Suspicious Host"],
         "Protocol String": proto_string,
         "URL Path":        norm.get("http_url"),
         "User-Agent":      norm.get("http_user_agent"),

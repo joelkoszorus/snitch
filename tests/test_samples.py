@@ -1,7 +1,8 @@
-﻿"""End-to-end regression net over the alert corpus in tests/samples/.
+"""End-to-end regression net over the alert corpus in tests/samples/.
 
-Covers the genuine Kibana exports in kibana/ and the real capture slice in
-real/, which exercise shapes that hand-built fixtures do not. The point is that
+Covers the genuine Kibana exports in kibana/, the real capture slice in
+real/, which exercise shapes that hand-built fixtures do not, and the ECS
+documents in ecs/ (UniFi alerts through Filebeat and Kibana). The point is that
 every one of them survives the full load -> normalize -> extract -> render
 pipeline without raising.
 
@@ -22,7 +23,7 @@ from snitch.normalize import normalize
 from snitch.summary import COLUMNS, summarize
 
 SAMPLE_DIR = Path(__file__).parent / "samples"
-ALERT_DIRS = ("kibana", "real")
+ALERT_DIRS = ("kibana", "real", "ecs")
 
 
 def collect(*subdirs, suffixes=(".json", ".ndjson")):

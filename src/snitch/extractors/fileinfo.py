@@ -28,6 +28,7 @@ def extract(norm: dict) -> dict:
     net = network_iocs(norm, ctx)
     iocs = prune({
         "Suspicious IP": net["Suspicious IP"],
+        "Suspicious Host": net["Suspicious Host"],
         "File Name":     norm.get("fileinfo_filename"),
         "MD5":           norm.get("fileinfo_md5"),
         "SHA256":        norm.get("fileinfo_sha256"),

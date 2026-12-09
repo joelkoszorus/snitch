@@ -98,11 +98,16 @@ def summarize(normalized_events) -> list[dict]:
 
     for norm in normalized_events:
         descriptor = _descriptor(norm)
+        # A sensor that names a host may omit its address (UniFi does for
+        # clients it recognises); the name then stands in, so two such hosts
+        # stay two rows rather than merging under a blank address.
+        source = norm.get("src_ip") or norm.get("src_hostname")
+        destination = norm.get("dest_ip") or norm.get("dest_hostname")
         key = tuple(_hashable(part) for part in (
             norm.get("alert_signature_id"),
             descriptor,
-            norm.get("src_ip"),
-            norm.get("dest_ip"),
+            source,
+            destination,
         ))
         timestamp = norm.get("timestamp")
         row = groups.get(key)
@@ -112,8 +117,8 @@ def summarize(normalized_events) -> list[dict]:
                 "Severity": norm.get("alert_severity"),
                 "Signature ID": norm.get("alert_signature_id"),
                 "Signature": descriptor,
-                "Source IP": norm.get("src_ip"),
-                "Destination IP": norm.get("dest_ip"),
+                "Source IP": source,
+                "Destination IP": destination,
                 "First Seen": timestamp,
                 "Last Seen": timestamp,
             }
