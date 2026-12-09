@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to snitch are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is
+below 1.0, a minor release may change output that scripts depend on; those
+changes are listed under **Changed** and marked as such.
+
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- Gzip-compressed input, on a file or on stdin, detected from the content rather
+  than the file name, so a rotated `eve.json.1.gz` reads as it is. A `.gz` cut
+  short yields every event before the damage and a warning.
+- Piped stdin streams line by line, so `zcat` and `tail -f` run in constant
+  memory. On a pipe, text output prints each event as soon as it arrives.
+- `-` as FILE reads stdin.
+- `--type ssh`: client and server banners, HASSH fingerprints, and a flag on any
+  side still offering SSH-1. The suspicious peer's banner and HASSH are the IOCs,
+  and `--summary` groups SSH events by client banner.
+- A **Packet Direction** row (`To Server` or `To Client`) whenever Suricata
+  recorded which way the triggering packet travelled. It is a new column in CSV
+  and a new key in JSON.
+
+### Changed
+
+- **Output change:** Network Direction now reads `Inbound`, `Outbound`,
+  `Internal` (both peers private) or `External` (both peers public), in place of
+  `Inbound -> Server` and `Outbound -> Client`. It is decided by the address
+  ranges, and is empty when either address is missing.
+- **Output change:** the address range `100.64.0.0/10` (carrier-grade NAT, and
+  Tailscale) counts as internal.
+- **Output change:** text output on a pipe numbers every event, since more may
+  follow. Files, pastes and `--limit 1` are unchanged.
+- **Exit code change:** these are now usage errors that exit `2`, where they
+  used to match nothing and exit `1`: `--limit` or `--severity` below 1, and
+  `--sig` or `--severity` with any `--type` other than `alert`.
+- Ctrl+C prints whatever JSON, CSV, Markdown or `--summary` output had been
+  collected before exiting with `130`.
+- Closing the pipe early, as `| head` does, exits `0` without a traceback,
+  including on native Windows pipes.
+
+### Fixed
+
+- The Suspicious IP on an outbound alert was the infected internal host rather
+  than the server it reached. Suricata's `direction` describes the packet within
+  its flow, not whether traffic entered or left the network, and is now used
+  only to tell the client from the server.
+- GeoIP shown beside the Suspicious IP could belong to the other peer.
+- `--limit` read on to the next matching event before stopping, which blocked on
+  a live pipe and could scan the rest of a file.
+- `--no-iocs` was ignored by JSON output, and in CSV it also dropped Key Detail
+  columns that share a name with an IOC.
+- An event with no timestamp showed `None` in its header.
+- Crashes on hostile or damaged input: JSON nested thousands deep, an
+  Elasticsearch hit whose `fields` is not an object, and `--summary` over fields
+  holding a list or an object.
+- An out-of-range `--since` such as `99999999d` crashed instead of being a usage
+  error.
+- A directory given as FILE was reported as not found, and an unreadable file
+  ended in a traceback.
+
+### Security
+
+- Text and summary output show control characters as visible escapes, so an
+  escape sequence in a User-Agent or URL cannot recolour, retitle or clear the
+  analyst's terminal, and a newline cannot forge extra lines of output.
+- Markdown output escapes Markdown and HTML syntax, so an attacker-chosen value
+  cannot become an image, a link or HTML when the ticket is rendered.
+- CSV output prefixes any cell that would start a spreadsheet formula with an
+  apostrophe, so a value such as `=HYPERLINK(...)` is shown, not run.
+
+## [0.1.0] - 2026-08-08
+
+The state of the project before versioned releases were tracked.
+
+- Key Details and IOCs from Suricata EVE alerts, including rule metadata: rule
+  severity and confidence, CISA KEV, CVE, and MITRE ATT&CK tactic and technique.
+- Extractors for `anomaly`, `dns`, `fileinfo`, `flow`, `http` and `tls` events.
+- Native EVE NDJSON, streamed line by line, and Elasticsearch/Kibana exports,
+  including events rebuilt from flat fields when `message` is missing.
+- Text, JSON, Markdown and CSV output; `--summary`; filters by signature,
+  severity, time window and event count.
+- Damaged input degrades with a warning: truncated lines, a syslog preamble, a
+  UTF-8 BOM, and invalid UTF-8.

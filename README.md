@@ -523,6 +523,7 @@ snitch/
 │   ├── test_summary.py
 │   └── test_timeutil.py
 ├── pyproject.toml
+├── CHANGELOG.md
 ├── LICENSE
 └── README.md
 ```

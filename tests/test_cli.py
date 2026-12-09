@@ -533,3 +533,21 @@ def test_ctrl_c_before_any_event_is_not_reported_as_no_matches(monkeypatch, caps
     assert code == 130
     assert out == ""
     assert "No matching events" not in err
+
+
+def test_version_is_declared_once_in_agreement():
+    """pyproject.toml and snitch.__version__ must not drift apart on a bump."""
+    import re
+
+    from snitch import __version__
+
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    declared = re.search(r'^version = "([^"]+)"', pyproject, re.MULTILINE).group(1)
+    assert declared == __version__
+
+
+def test_changelog_has_an_entry_for_the_current_version():
+    from snitch import __version__
+
+    changelog = (Path(__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"## [{__version__}]" in changelog
