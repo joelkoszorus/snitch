@@ -309,3 +309,12 @@ def test_unrelated_os_errors_are_not_swallowed(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["snitch"])
     with pytest.raises(PermissionError):
         main()
+
+
+def test_type_ssh_runs_end_to_end(monkeypatch, capsys):
+    path = str(Path(__file__).parent / "samples" / "eve" / "ssh_bruteforce.ndjson")
+    code, out, _ = run_cli(monkeypatch, capsys, path, "--type", "ssh", "--format", "json")
+    records = json.loads(out)
+    assert code == 0
+    assert len(records) == 8
+    assert {r["event_type"] for r in records} == {"ssh"}

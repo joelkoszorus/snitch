@@ -48,8 +48,11 @@ It is old, and that is the point. It exercises shapes no other fixture does:
   sparse-alert path, on real data.
 - **Naive timestamps** (`2019-01-02T03:50:09.097718`, no zone offset), which
   is the `timeutil` fallback format rather than EVE's usual `%z` form.
-- **`ssh` events**, an event type `snitch` has no extractor for, so the file
-  also covers "the log contains types we do not handle".
+- **`ssh` events** from real scanners (Nmap's SSH-1 and SSH-2 host-key
+  probes, libssh2) and no HASSH fingerprints, which postdate the capture. They
+  run the SSH extractor's banner-only path on real data. Before that extractor
+  existed they covered "the log contains types we do not handle", which the
+  `stats` record in `eve/mixed_session.ndjson` covers now.
 - **`payload` / `payload_printable` fields**, which nothing in the pipeline
   reads today.
 

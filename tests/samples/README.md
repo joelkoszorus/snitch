@@ -8,8 +8,8 @@ just a file.
 | Directory | What it holds | What it guards | Tests |
 | --- | --- | --- | --- |
 | `kibana/` | 12 Elasticsearch search hits exported from Kibana, as JSON arrays | The ES-hit unwrapping path: EVE recovered from `fields.message`, or rebuilt from flat dotted keys, plus Logstash GeoIP enrichment | `test_samples.py` |
-| `eve/` | 7 synthesized native NDJSON files, one per event type plus a mixed session | The streaming loader and every extractor beyond `alert` | `test_eve_samples.py` |
-| `real/` | One genuine honeypot capture, vendored under MIT | The assumptions only real data breaks: no `community_id`, no rule metadata, naive timestamps, event types with no extractor | `test_real_corpus.py`, `test_samples.py` |
+| `eve/` | 8 synthesized native NDJSON files, one per event type plus a mixed session | The streaming loader and every extractor beyond `alert` | `test_eve_samples.py` |
+| `real/` | One genuine honeypot capture, vendored under MIT | The assumptions only real data breaks: no `community_id`, no rule metadata, naive timestamps, SSH with no HASSH | `test_real_corpus.py`, `test_samples.py` |
 | `malformed/` | 7 damaged or hostile inputs | That the loader degrades with a warning rather than a traceback | `test_malformed.py` |
 | `large/` | 5,000 alerts, gzipped | That memory stays flat as event count grows | `test_scale.py` |
 

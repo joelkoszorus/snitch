@@ -43,6 +43,10 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
     calls out lopsided outbound transfers
   - `fileinfo` - file name, magic, size, and the MD5/SHA256 hashes
   - `anomaly` - decoder, stream, and application-layer parser events
+  - `ssh` - client and server banners, the HASSH fingerprint of each side's
+    key exchange, and a flag on any side still offering SSH-1. The suspicious
+    peer's banner and HASSH become the IOCs, so a brute force names the
+    attacker's tool and a reverse tunnel names the server it reached
 - Accepts native Suricata EVE NDJSON **and** Elasticsearch/Kibana export format
 - Handles single events or multi-event JSON arrays — paste directly from Kibana
 - Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory.
@@ -441,7 +445,7 @@ from being reported as a tenfold egress anomaly.
 | --- | --- |
 | `FILE` | Path to EVE JSON log file, plain or gzip-compressed. Omit it, or give `-`, to read from stdin. |
 | `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
-| `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `ssh`, is rejected rather than silently returning nothing. |
+| `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring (case-insensitive) |
 | `--severity N` | Show only events at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Only alerts carry a severity, so this filter excludes every other event type. |
 | `--since WHEN` | Show only events at or after `WHEN` - a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`) |
@@ -480,6 +484,7 @@ snitch/
 │           ├── fileinfo.py
 │           ├── flow.py
 │           ├── http.py
+│           ├── ssh.py
 │           └── tls.py
 ├── tests/
 │   ├── samples/              # sample corpus - see tests/samples/README.md
@@ -524,7 +529,7 @@ The synthesized fixtures are written against the Suricata EVE JSON schema and
 exist to reach a specific code path. The real data is not shaped by anyone's
 idea of what the parser expects, which is why it keeps finding the things the
 synthesized fixtures miss: no `community_id`, no rule metadata, naive
-timestamps, and event types with no extractor.
+timestamps, and SSH handshakes logged before HASSH existed.
 
 See [tests/samples/README.md](tests/samples/README.md) for the conventions, and
 [tests/samples/real/PROVENANCE.md](tests/samples/real/PROVENANCE.md) for the

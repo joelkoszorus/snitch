@@ -19,6 +19,8 @@ _DESCRIPTOR_FIELDS = {
     "tls":      ("tls_sni", "tls_subject"),
     "fileinfo": ("fileinfo_filename",),
     "anomaly":  ("anomaly_event",),
+    # The client banner, so a brute force collapses to a row per tool.
+    "ssh":      ("ssh_client_software",),
     "flow":     ("app_proto", "proto"),
 }
 

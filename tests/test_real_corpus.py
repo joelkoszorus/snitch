@@ -86,11 +86,18 @@ def test_naive_timestamps_parse(events):
     assert all(parse_timestamp(s) is not None for s in stamps)
 
 
-def test_unhandled_event_types_are_skipped_not_crashed(events):
-    """ssh has no extractor; the pipeline must simply pass over it."""
-    ssh = [n for n in events if n["event_type"] == "ssh"]
-    assert ssh
-    assert get("ssh") is None
+def test_ssh_in_a_real_capture_names_the_scanners_tools(events):
+    """Real Nmap banners, and no HASSH: the capture predates it."""
+    results = [get("ssh")(n) for n in events if n["event_type"] == "ssh"]
+    assert results
+
+    tools = {r["iocs"].get("Client Software") for r in results}
+    assert {"Nmap-SSH2-Hostkey", "libssh2_1.7.0"} <= tools
+    # The honeypot is public too, so direction falls back to the source, which
+    # on a scan is the scanner.
+    assert all(r["iocs"]["Suspicious IP"] != "138.68.3.71" for r in results)
+    assert all("HASSH" not in r["iocs"] for r in results)
+    assert any(r["key_details"]["SSH-1 Offered"] == "Yes (client 1.5)" for r in results)
 
 
 def test_dns_events_in_a_real_capture_normalize(events):

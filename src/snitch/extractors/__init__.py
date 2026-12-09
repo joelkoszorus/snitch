@@ -4,7 +4,7 @@ Every extractor takes a normalized event and returns
 ``{"key_details": {...}, "iocs": {...}}``, so the CLI can dispatch on
 event_type without knowing anything about the protocol involved.
 """
-from snitch.extractors import alert, anomaly, dns, fileinfo, flow, http, tls
+from snitch.extractors import alert, anomaly, dns, fileinfo, flow, http, ssh, tls
 from snitch.extractors.alert import extract as extract_alert
 
 EXTRACTORS = {
@@ -14,6 +14,7 @@ EXTRACTORS = {
     "fileinfo": fileinfo.extract,
     "flow":     flow.extract,
     "http":     http.extract,
+    "ssh":      ssh.extract,
     "tls":      tls.extract,
 }
 

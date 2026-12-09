@@ -130,6 +130,20 @@ def normalize(event: dict) -> dict:
         "anomaly_type":  _get(event, "anomaly.type",  "suricata.eve.anomaly.type"),
         "anomaly_event": _get(event, "anomaly.event", "suricata.eve.anomaly.event"),
         "anomaly_layer": _get(event, "anomaly.layer", "suricata.eve.anomaly.layer"),
+        # SSH — the banners each side announced, and the HASSH fingerprints of
+        # their key-exchange offers (Suricata 5+, when ssh hassh is enabled).
+        "ssh_client_proto":    _get(event, "ssh.client.proto_version",
+                                    "suricata.eve.ssh.client.proto_version"),
+        "ssh_client_software": _get(event, "ssh.client.software_version",
+                                    "suricata.eve.ssh.client.software_version"),
+        "ssh_client_hassh":    _get(event, "ssh.client.hassh.hash",
+                                    "suricata.eve.ssh.client.hassh.hash"),
+        "ssh_server_proto":    _get(event, "ssh.server.proto_version",
+                                    "suricata.eve.ssh.server.proto_version"),
+        "ssh_server_software": _get(event, "ssh.server.software_version",
+                                    "suricata.eve.ssh.server.software_version"),
+        "ssh_server_hassh":    _get(event, "ssh.server.hassh.hash",
+                                    "suricata.eve.ssh.server.hassh.hash"),
         # Alert metadata — all values are list-valued in EVE; the extractor flattens them.
         "alert_cve":                  _meta(event, "cve"),
         "alert_signature_severity":   _meta(event, "signature_severity"),

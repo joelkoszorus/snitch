@@ -240,3 +240,34 @@ def test_list_index_does_not_swallow_dict_lookups():
     """A key that happens to be numeric still works on a dict."""
     n = normalize({"event_type": "dns", "dns": {"query": {"0": {"rrname": "odd.example"}}}})
     assert n["dns_query_name"] == "odd.example"
+
+
+# --- ssh ----------------------------------------------------------------------
+
+SSH_BLOCK = {
+    "client": {"proto_version": "2.0", "software_version": "libssh_0.9.6",
+               "hassh": {"hash": "c1c596caaeb93c566b8ecf3cae9b5a9e", "string": "kex;enc;mac;cmp"}},
+    "server": {"proto_version": "1.99", "software_version": "OpenSSH_3.9p1"},
+}
+
+
+def test_native_ssh_fields_resolve():
+    n = normalize({"event_type": "ssh", "ssh": SSH_BLOCK})
+    assert n["ssh_client_software"] == "libssh_0.9.6"
+    assert n["ssh_client_proto"] == "2.0"
+    assert n["ssh_client_hassh"] == "c1c596caaeb93c566b8ecf3cae9b5a9e"
+    assert n["ssh_server_software"] == "OpenSSH_3.9p1"
+    assert n["ssh_server_proto"] == "1.99"
+    assert n["ssh_server_hassh"] is None
+
+
+def test_prefixed_ssh_fields_resolve():
+    n = normalize({"suricata": {"eve": {"event_type": "ssh", "ssh": SSH_BLOCK}}})
+    assert n["event_type"] == "ssh"
+    assert n["ssh_client_software"] == "libssh_0.9.6"
+    assert n["ssh_client_hassh"] == "c1c596caaeb93c566b8ecf3cae9b5a9e"
+
+
+def test_ssh_fields_are_none_on_other_event_types():
+    n = normalize(NATIVE)
+    assert all(n[k] is None for k in n if k.startswith("ssh_"))

@@ -28,6 +28,7 @@ BY_TYPE = {
     "flow":     "flow_exfil.ndjson",
     "fileinfo": "fileinfo_dropper.ndjson",
     "anomaly":  "anomaly_decode.ndjson",
+    "ssh":      "ssh_bruteforce.ndjson",
 }
 
 
@@ -276,11 +277,83 @@ def test_unknown_anomaly_type_has_no_invented_meaning():
     assert get("anomaly")(unknown[0])["key_details"]["Meaning"] is None
 
 
+# --- ssh ----------------------------------------------------------------------
+
+def _ssh(predicate):
+    matches = [n for n in of_type(BY_TYPE["ssh"], "ssh") if predicate(n)]
+    assert matches
+    return [get("ssh")(n) for n in matches]
+
+
+def test_ssh_brute_force_names_the_client_tool():
+    """Inbound: the attacker is the client, so its banner and HASSH are the IOCs."""
+    for result in _ssh(lambda n: n["ssh_client_software"] == "libssh_0.9.6"
+                       and n["ssh_client_hassh"]):
+        iocs = result["iocs"]
+        assert iocs["Suspicious IP"] == "45.155.205.233"
+        assert iocs["Client Software"] == "libssh_0.9.6"
+        assert iocs["HASSH"] == result["key_details"]["HASSH"]
+        # The victim's own sshd banner is not an indicator.
+        assert "Server Software" not in iocs
+        assert "HASSH Server" not in iocs
+
+
+def test_ssh_reverse_tunnel_names_the_attackers_server():
+    """Outbound: the internal host's stock OpenSSH is not the indicator; the
+    server it reached is."""
+    [result] = _ssh(lambda n: n["dest_ip"] == "185.220.101.47")
+    iocs = result["iocs"]
+    assert result["key_details"]["Network Direction"] == "Outbound -> Client"
+    assert iocs["Suspicious IP"] == "185.220.101.47"
+    assert iocs["Server Software"] == "dropbear_2020.81"
+    assert "HASSH Server" in iocs
+    assert "Client Software" not in iocs
+    assert "HASSH" not in iocs
+
+
+def test_ssh1_is_flagged_on_whichever_side_offers_it():
+    [probe] = _ssh(lambda n: n["ssh_client_proto"] == "1.5")
+    assert probe["key_details"]["SSH-1 Offered"] == "Yes (client 1.5)"
+    # SSH-1 has no KEXINIT, so a probe for it has no HASSH to report.
+    assert "HASSH" not in probe["iocs"]
+
+    [legacy] = _ssh(lambda n: n["ssh_server_proto"] == "1.99")
+    assert legacy["key_details"]["SSH-1 Offered"] == "Yes (server 1.99)"
+
+
+def test_ssh2_only_sessions_are_not_flagged():
+    modern = _ssh(lambda n: n["ssh_client_proto"] == "2.0"
+                  and n["ssh_server_proto"] in ("2.0", None))
+    assert all(r["key_details"]["SSH-1 Offered"] is None for r in modern)
+
+
+def test_ssh_sparse_event_yields_no_none_iocs():
+    """No HASSH (an older sensor) and no server banner (a cut-off handshake)."""
+    [result] = _ssh(lambda n: n["ssh_server_software"] is None)
+    assert result["key_details"]["Server Software"] is None
+    assert result["key_details"]["HASSH"] is None
+    assert "HASSH" not in result["iocs"]
+    assert all(v is not None for v in result["iocs"].values())
+
+
+def test_summary_collapses_an_ssh_brute_force_to_a_row_per_tool():
+    rows = summarize(of_type(BY_TYPE["ssh"], "ssh"))
+    by_label = {(r["Signature"], r["Source IP"]): r["Count"] for r in rows}
+    assert by_label[("ssh: libssh_0.9.6", "45.155.205.233")] == 4
+    assert by_label[("ssh: Nmap-SSH1-Hostkey", "45.155.205.233")] == 1
+
+
 # --- mixed / summary ----------------------------------------------------------
 
 def test_mixed_fixture_covers_every_registered_type():
     seen = {n["event_type"] for n in events("mixed_session.ndjson")}
     assert set(EVENT_TYPES) <= seen
+
+
+def test_types_without_an_extractor_are_passed_over():
+    """A live log carries stats and other types snitch does not extract."""
+    unhandled = [n for n in events("mixed_session.ndjson") if get(n["event_type"]) is None]
+    assert [n["event_type"] for n in unhandled] == ["stats"]
 
 
 def test_summary_groups_non_alert_events_individually():
