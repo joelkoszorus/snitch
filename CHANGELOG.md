@@ -6,7 +6,7 @@ All notable changes to snitch are recorded here. The format follows
 below 1.0, a minor release may change output that scripts depend on; those
 changes are listed under **Changed** and marked as such.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-08
 
 ### Added
 
