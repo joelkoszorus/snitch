@@ -8,6 +8,8 @@ on:
   schedule:
     # Weekly scan every Monday at 08:00 UTC
     - cron: "0 8 * * 1"
+  # Manual runs, from the Actions tab or `gh workflow run codeql.yml`.
+  workflow_dispatch:
 
 jobs:
   analyze:
