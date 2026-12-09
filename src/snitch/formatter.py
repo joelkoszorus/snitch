@@ -1,7 +1,15 @@
-"""Render extracted event data as text, JSON, Markdown, or CSV."""
+"""Render extracted event data as text, JSON, Markdown, or CSV.
+
+Almost every value rendered here was chosen by whoever generated the traffic:
+a User-Agent, a URL, an SSH banner, a domain. Each renderer neutralises what
+that would let an attacker do to the analyst reading the output. JSON needs
+nothing extra, since json.dumps already escapes control and non-ASCII
+characters.
+"""
 import csv
 import io
 import json
+import re
 
 
 DIVIDER = "-" * 60
@@ -10,9 +18,37 @@ CYAN    = "\033[36m"
 BOLD    = "\033[1m"
 RESET   = "\033[0m"
 
+# C0 and C1 control characters (ESC among them), DEL, and the Unicode
+# direction overrides and line separators. Printed raw, these let a log line
+# recolour, retitle, or clear the analyst's terminal, forge extra output lines,
+# or display an indicator in a different order from the one it is stored in.
+_UNSAFE_CHARS = re.compile(
+    "[\x00-\x1f\x7f-\x9f؜‎‏  ‪-‮⁦-⁩]"
+)
+_NAMED_ESCAPES = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
+
+
+def _escape_char(match: re.Match) -> str:
+    char = match.group()
+    if char in _NAMED_ESCAPES:
+        return _NAMED_ESCAPES[char]
+    code = ord(char)
+    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+
+
+def safe_text(value) -> str:
+    """*value* as a string with every unsafe character written out visibly.
+
+    An escape sequence in a User-Agent shows up as the literal text
+    ``\\x1b[2J`` rather than clearing the screen, which also keeps it on
+    screen as the evidence it is.
+    """
+    return _UNSAFE_CHARS.sub(_escape_char, str(value))
+
 
 def _label(key: str, value, color: bool, width: int = 22) -> str:
     label = f"{key}:".ljust(width)
+    value = safe_text(value)
     if color:
         return f"  {CYAN}{label}{RESET} {value}"
     return f"  {label} {value}"
@@ -24,6 +60,7 @@ def render_text(index: int, event_type: str, timestamp: str,
                 show_index: bool = True) -> str:
     lines = []
 
+    timestamp = safe_text(timestamp)
     header = (
         f"EVENT #{index}  [{event_type}]  {timestamp}"
         if show_index else
@@ -95,11 +132,37 @@ def column_union(rows: list[dict]) -> list[str]:
     return columns
 
 
+# Every character that can start Markdown or HTML syntax inside a table cell.
+# Unescaped, a User-Agent of "![x](https://attacker/p.png)" becomes an image
+# the ticketing system fetches for every analyst who opens the ticket, "<img>"
+# becomes HTML, and "a_b_c" renders as "abc" with the b in italics, which
+# corrupts an indicator copied back out of the rendered ticket.
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|!~&])")
+
+
 def _md_cell(value) -> str:
-    """Escape a value for a Markdown table cell."""
+    """Escape a value for a Markdown table cell, so it renders as plain text."""
     if value is None:
         return ""
-    return str(value).replace("|", "\\|").replace("\n", " ")
+    return _MD_SPECIAL.sub(r"\\\1", safe_text(value))
+
+
+# Spreadsheets treat a cell beginning with one of these as a formula, so a
+# User-Agent of '=HYPERLINK("https://attacker", "click")' would run when the
+# CSV is opened. A leading apostrophe makes it text, as OWASP recommends. Tab
+# and carriage return are on OWASP's list too, but safe_text has already
+# written those out as visible escapes.
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _csv_cell(value):
+    """Make a string value safe to open in a spreadsheet. Numbers are left alone."""
+    if not isinstance(value, str):
+        return value
+    text = safe_text(value)
+    if text.startswith(_FORMULA_PREFIXES):
+        return "'" + text
+    return text
 
 
 def render_table_markdown(rows: list[dict], columns: list[str] | None = None) -> str:
@@ -122,7 +185,7 @@ def render_table_text(rows: list[dict], columns: list[str] | None = None,
     if not rows:
         return "No matching events."
     columns = columns or column_union(rows)
-    cells = [[("" if row.get(c) is None else str(row.get(c))) for c in columns] for row in rows]
+    cells = [[("" if row.get(c) is None else safe_text(row.get(c))) for c in columns] for row in rows]
     widths = [
         max(len(col), *(len(row[i]) for row in cells)) if cells else len(col)
         for i, col in enumerate(columns)
@@ -147,7 +210,7 @@ def render_csv(rows: list[dict], columns: list[str] | None = None) -> str:
     writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     for row in rows:
-        writer.writerow({c: row.get(c) for c in columns})
+        writer.writerow({c: _csv_cell(row.get(c)) for c in columns})
     return buffer.getvalue().rstrip("\n")
 
 
@@ -163,7 +226,7 @@ def render_markdown(records: list[dict], show_iocs: bool = True) -> str:
         timestamp = record.get("timestamp") or "unknown"
         # ASCII only: output may be redirected to a stream with a narrow
         # encoding, and a stray em dash is a needless UnicodeEncodeError.
-        blocks.append(f"### {heading} - `{record.get('event_type')}` @ {timestamp}")
+        blocks.append(f"### {heading} - `{record.get('event_type')}` @ {_md_cell(timestamp)}")
 
         details = {k: v for k, v in (record.get("key_details") or {}).items() if v is not None}
         if details:

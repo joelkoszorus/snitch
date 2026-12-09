@@ -233,3 +233,67 @@ def test_enrichment_absent_leaves_none():
                   "Confidence", "Known Exploited", "App Protocol", "Bytes To Server"):
         assert kd[field] is None, field
     assert "Community ID" not in extract(normalize(MINIMAL_ALERT))["iocs"]
+
+
+# --- Which peer is the indicator ------------------------------------------------
+# Suricata's direction is the triggering packet's direction within its flow,
+# not whether the traffic crossed the network edge inbound or outbound.
+
+INTERNAL, EXTERNAL = "10.20.5.31", "185.220.101.47"
+
+
+def _alert(src, dest, direction=None, **extra):
+    event = {"event_type": "alert", "src_ip": src, "dest_ip": dest,
+             "alert": {"signature": "ET TEST"}, **extra}
+    if direction:
+        event["direction"] = direction
+    result = extract(normalize(event))
+    return result["key_details"]["Network Direction"], result["iocs"].get("Suspicious IP")
+
+
+def test_outbound_beacon_names_the_c2_server_not_the_victim():
+    """The regression: a to_server C2 beacon used to be "Inbound" and name the
+    infected internal host as the Suspicious IP."""
+    assert _alert(INTERNAL, EXTERNAL, "to_server") == ("Outbound -> Client", EXTERNAL)
+
+
+def test_c2_response_names_the_c2_server():
+    """to_client from the C2 server back to its implant: the source is the server."""
+    assert _alert(EXTERNAL, INTERNAL, "to_client") == ("Outbound -> Client", EXTERNAL)
+
+
+def test_inbound_probe_names_the_scanner():
+    assert _alert(EXTERNAL, INTERNAL, "to_server") == ("Inbound -> Server", EXTERNAL)
+
+
+def test_inbound_response_alert_names_the_attacker():
+    """to_client from the internal server back to the external attacker."""
+    assert _alert(INTERNAL, EXTERNAL, "to_client") == ("Inbound -> Server", EXTERNAL)
+
+
+def test_without_direction_the_ranges_still_decide():
+    assert _alert(INTERNAL, EXTERNAL) == ("Outbound -> Client", EXTERNAL)
+    assert _alert(EXTERNAL, INTERNAL) == ("Inbound -> Server", EXTERNAL)
+
+
+def test_ambiguous_ranges_fall_back_to_the_flow_client():
+    """Both public or both private: the client started it, so it is the indicator."""
+    assert _alert("8.42.77.171", "138.68.3.71") == (None, "8.42.77.171")
+    assert _alert("8.42.77.171", "138.68.3.71", "to_client") == ("Outbound -> Client", "138.68.3.71")
+    assert _alert("10.0.0.7", "10.0.0.9", "to_server") == ("Inbound -> Server", "10.0.0.7")
+
+
+def test_suricata7_flow_src_ip_names_the_client():
+    """flow.src_ip is authoritative even when the packet direction disagrees."""
+    flow = {"flow": {"src_ip": "8.42.77.171", "dest_ip": "138.68.3.71"}}
+    assert _alert("138.68.3.71", "8.42.77.171", "to_server", **flow)[1] == "8.42.77.171"
+
+
+def test_geoip_belongs_to_the_suspicious_ip():
+    """Never another peer's country next to the indicator."""
+    event = {"event_type": "alert", "src_ip": INTERNAL, "dest_ip": EXTERNAL,
+             "direction": "to_server", "alert": {"signature": "ET TEST"},
+             "src_ip_info": {"country_code": "US"}, "dest_ip_info": {"country_code": "NL"}}
+    iocs = extract(normalize(event))["iocs"]
+    assert iocs["Suspicious IP"] == EXTERNAL
+    assert iocs["GeoIP Country"] == "NL"

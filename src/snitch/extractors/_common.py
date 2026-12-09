@@ -2,11 +2,13 @@
 
 Every extractor answers the same two questions - "what happened" (key_details)
 and "what would an analyst pivot on" (iocs) - and the parts that are not
-type-specific live here so the six type modules stay short and consistent.
+type-specific live here so the per-type modules stay short and consistent.
 """
 import ipaddress
 
-# Maps Suricata flow direction values to human-readable labels
+# Labels for which way the traffic crossed the network edge. They are keyed by
+# Suricata's packet-direction values because, where the address ranges cannot
+# tell, the packet direction is the only clue left.
 DIRECTION_LABELS = {
     "to_server":  "Inbound -> Server",
     "toserver":   "Inbound -> Server",
@@ -62,42 +64,50 @@ def is_kev(tags) -> bool:
 def peer_context(norm: dict) -> dict:
     """Work out traffic direction and which peer is the interesting one.
 
-    Suricata only sometimes records direction, so when it is absent it is
-    inferred from RFC1918 ranges:
-      src private + dest public  -> outbound (internal host reaching out)
-      src public  + dest private -> inbound  (external host reaching in)
+    Suricata's ``direction`` field says which way the triggering packet was
+    travelling within its flow, to the server or back to the client. It does
+    not say whether the traffic entered or left the network: an internal host
+    beaconing out to its C2 server is ``to_server`` exactly as an external
+    scanner probing an internal one is. Taking ``to_server`` to mean inbound
+    puts the infected host in the indicator slot on the commonest malware
+    alert there is.
 
-    The chosen peer drives the IOC block: on inbound traffic the attacker is
-    the source, on outbound C2/exfil it is the destination. Picking the wrong
-    one puts the victim's own address in the indicator list.
+    So direction only establishes which peer is the client, and the address
+    ranges decide the rest. When exactly one peer is public it is the
+    indicator, whichever end of the flow it is on:
+      client private + server public  -> outbound (internal host reaching out)
+      client public  + server private -> inbound  (external host reaching in)
+
+    When both are public (a sensor in front of public servers, a honeypot) or
+    both private (lateral movement), the ranges cannot tell, and the client is
+    the indicator: on a scan or an intrusion it is the party that started it.
+    The label then comes from the packet direction, as it always has.
     """
-    direction_raw = norm.get("flow_direction")
+    src, dest = norm.get("src_ip"), norm.get("dest_ip")
+    packet_direction = norm.get("flow_direction")
 
-    if direction_raw is None:
-        src_priv = is_private(norm.get("src_ip"))
-        dest_priv = is_private(norm.get("dest_ip"))
-        if src_priv and not dest_priv:
-            direction_raw = "to_client"   # outbound: suspicious IP is dest
-        elif not src_priv and dest_priv:
-            direction_raw = "to_server"   # inbound: suspicious IP is src
-
-    if direction_raw in ("to_server", "toserver"):
-        ioc_ip = norm.get("src_ip")
-        ioc_country = norm.get("geoip_src_country")
-        ioc_city = norm.get("geoip_src_city")
-    elif direction_raw in ("to_client", "toclient"):
-        ioc_ip = norm.get("dest_ip")
-        ioc_country = norm.get("geoip_dest_country")
-        ioc_city = norm.get("geoip_dest_city")
+    # Suricata 7 names the flow's client outright. Without that, a to_client
+    # packet travels from the server, so its destination is the client, and
+    # every other event is logged with the client as the source.
+    flow_src = norm.get("flow_src_ip")
+    if flow_src is not None and flow_src in (src, dest):
+        client_is_src = flow_src == src
     else:
-        # Both IPs private or direction truly unknown — default to src
-        ioc_ip = norm.get("src_ip")
-        ioc_country = norm.get("geoip_src_country") or norm.get("geoip_dest_country")
-        ioc_city = norm.get("geoip_src_city") or norm.get("geoip_dest_city")
+        client_is_src = packet_direction not in ("to_client", "toclient")
+    client, server = (src, dest) if client_is_src else (dest, src)
 
+    client_private, server_private = is_private(client), is_private(server)
+    if client_private and not server_private:
+        direction, ioc_ip = DIRECTION_LABELS["to_client"], server
+    elif server_private and not client_private:
+        direction, ioc_ip = DIRECTION_LABELS["to_server"], client
+    else:
+        direction = DIRECTION_LABELS.get(packet_direction, packet_direction)
+        ioc_ip = client
+
+    ioc_country, ioc_city = geo_for(norm, ioc_ip)
     return {
-        "direction_raw": direction_raw,
-        "direction": DIRECTION_LABELS.get(direction_raw, direction_raw),
+        "direction": direction,
         "ioc_ip": ioc_ip,
         "ioc_country": ioc_country,
         "ioc_city": ioc_city,

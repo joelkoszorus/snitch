@@ -9,6 +9,8 @@ Only alerts carry a signature. For the other event types the most identifying
 field stands in for one, so that summarising 5,000 DNS lookups gives a row per
 domain rather than collapsing the lot into a single meaningless line.
 """
+import json
+
 from snitch.timeutil import parse_timestamp
 
 # The field that best identifies an event of each non-alert type, most
@@ -66,6 +68,20 @@ def _widen(row: dict, timestamp) -> None:
             row[field] = timestamp
 
 
+def _hashable(value):
+    """*value*, or a stable string standing in for it when it cannot be a key.
+
+    Fields are scalars in well-formed EVE, but a malformed or hand-edited event
+    can carry a list or an object where an address or signature belongs, and
+    grouping must not crash on it.
+    """
+    try:
+        hash(value)
+    except TypeError:
+        return json.dumps(value, sort_keys=True, default=str)
+    return value
+
+
 def _sort_key(row: dict):
     """Most frequent first, then most severe (Suricata severity 1 is highest)."""
     severity = row.get("Severity")
@@ -82,12 +98,12 @@ def summarize(normalized_events) -> list[dict]:
 
     for norm in normalized_events:
         descriptor = _descriptor(norm)
-        key = (
+        key = tuple(_hashable(part) for part in (
             norm.get("alert_signature_id"),
             descriptor,
             norm.get("src_ip"),
             norm.get("dest_ip"),
-        )
+        ))
         timestamp = norm.get("timestamp")
         row = groups.get(key)
         if row is None:

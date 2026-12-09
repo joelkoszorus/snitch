@@ -70,3 +70,10 @@ def test_absolute_timestamp_form():
 def test_invalid_since_raises(value):
     with pytest.raises(ValueError):
         parse_since(value, now=NOW)
+
+
+def test_duration_past_the_start_of_time_is_a_value_error():
+    with pytest.raises(ValueError, match="out of range"):
+        parse_since("99999999d", now=NOW)
+    with pytest.raises(ValueError, match="out of range"):
+        parse_since("9999999999w", now=NOW)

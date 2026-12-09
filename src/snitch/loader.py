@@ -40,6 +40,11 @@ GZIP_MAGIC = b"\x1f\x8b"
 # was cut short.
 _DECOMPRESS_ERRORS = (EOFError, zlib.error, gzip.BadGzipFile)
 
+# What json.loads raises on input it cannot parse. Nesting deeper than the
+# parser's stack allows ("[[[[..." a few thousand deep) is RecursionError
+# rather than a decode error, and is just as malformed.
+_PARSE_ERRORS = (json.JSONDecodeError, RecursionError)
+
 
 def _scalarize(value):
     """Unwrap Elasticsearch's single-element list values.
@@ -86,18 +91,31 @@ def _unflatten(fields: dict) -> dict:
 
 
 def _iter_parsed(raw) -> Iterator[dict]:
-    """Recursively yield native EVE dicts from any supported wrapper format."""
-    if isinstance(raw, list):
-        for item in raw:
-            yield from _iter_parsed(item)
-        return
+    """Yield native EVE dicts from any supported wrapper format.
 
+    Arrays are flattened with an explicit stack rather than by recursion, so
+    a hostile "[[[[...]]]]" that the JSON parser accepted cannot then exhaust
+    Python's own recursion limit here.
+    """
+    stack = [iter([raw])]
+    while stack:
+        for item in stack[-1]:
+            if isinstance(item, list):
+                stack.append(iter(item))
+                break
+            yield from _unwrap(item)
+        else:
+            stack.pop()
+
+
+def _unwrap(raw) -> Iterator[dict]:
+    """Yield the native EVE dict carried by one parsed value, if there is one."""
     if not isinstance(raw, dict):
         return
 
     # Elasticsearch search hit: {"_index": "...", "fields": {"src_ip": ["..."], ...}}
     # The complete original EVE JSON is stored as a string in fields.message[0].
-    if "_index" in raw and "fields" in raw:
+    if "_index" in raw and isinstance(raw.get("fields"), dict):
         fields = raw["fields"]
         # Flattened ES fields (excluding message) let normalize.py recover GeoIP
         # enrichment added by Logstash/Elasticsearch, which lives under key names
@@ -111,7 +129,7 @@ def _iter_parsed(raw) -> Iterator[dict]:
                 eve["_es_fields"] = es_fields
                 yield eve
                 return
-            except (json.JSONDecodeError, TypeError):
+            except (*_PARSE_ERRORS, TypeError):
                 pass
 
         # No usable message — rebuild the event from the flat ES fields instead.
@@ -143,7 +161,7 @@ def _iter_blob(content: str) -> Iterator[dict]:
     try:
         yield from _iter_parsed(json.loads(content))
         return
-    except json.JSONDecodeError:
+    except _PARSE_ERRORS:
         pass
 
     # Fall back to NDJSON: parse line by line.
@@ -153,7 +171,7 @@ def _iter_blob(content: str) -> Iterator[dict]:
             continue
         try:
             yield from _iter_parsed(json.loads(line))
-        except json.JSONDecodeError as exc:
+        except _PARSE_ERRORS as exc:
             print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
 
 
@@ -216,7 +234,7 @@ def _iter_ndjson(numbered_lines) -> Iterator[dict]:
             continue
         try:
             parsed = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except _PARSE_ERRORS as exc:
             print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
             continue
         yield from _iter_parsed(parsed)
@@ -244,7 +262,7 @@ def _iter_file(path: Path) -> Iterator[dict]:
                 continue
             try:
                 parsed = json.loads(line)
-            except json.JSONDecodeError as exc:
+            except _PARSE_ERRORS as exc:
                 # A single pretty-printed object spans many lines, and none of
                 # them parse alone. Detect that on the first content line and
                 # re-read as one blob rather than warning once per line.
@@ -302,7 +320,7 @@ def _iter_stdin(handle) -> Iterator[dict]:
             return
         try:
             parsed = json.loads(stripped)
-        except json.JSONDecodeError as exc:
+        except _PARSE_ERRORS as exc:
             ahead, size = [], 0
             for item in lines:
                 ahead.append(item)

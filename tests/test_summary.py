@@ -68,3 +68,11 @@ def test_empty_input():
 def test_unparseable_timestamps_do_not_crash():
     rows = summarize([event(ts="garbage"), event(ts=None)])
     assert rows[0]["Count"] == 2
+
+
+def test_non_scalar_fields_group_instead_of_crashing():
+    """A malformed event can carry an object where an address belongs."""
+    odd = event(src={"x": 1}, sig=["a", "b"])
+    rows = summarize([odd, dict(odd)])
+    assert len(rows) == 1
+    assert rows[0]["Count"] == 2

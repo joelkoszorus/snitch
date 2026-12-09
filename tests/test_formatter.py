@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import re
 
 from snitch.formatter import (
     column_union, flatten_record, render_csv, render_json, render_markdown,
@@ -157,3 +158,81 @@ def test_table_markdown_shape():
     out = render_table_markdown([{"Count": 2}], ["Count"])
     assert out.splitlines()[0] == "| Count |"
     assert out.splitlines()[1] == "| --- |"
+
+
+# --- Attacker-controlled values -----------------------------------------------
+# Nearly every value rendered came off the wire, so each renderer must keep it
+# from acting on the analyst's terminal, spreadsheet, or ticketing system.
+
+from snitch.formatter import safe_text  # noqa: E402
+
+HOSTILE_UA = "\x1b]0;pwned\x07\x1b[2J"
+
+
+def test_safe_text_makes_control_characters_visible():
+    assert safe_text(HOSTILE_UA) == "\\x1b]0;pwned\\x07\\x1b[2J"
+    assert safe_text("a\nb\rc\td") == "a\\nb\\rc\\td"
+    assert safe_text("\x9b31m") == "\\x9b31m"          # C1 CSI
+    assert safe_text("evil‮gnp.exe") == "evil\\u202egnp.exe"  # direction override
+
+
+def test_safe_text_leaves_ordinary_text_alone():
+    for text in ("ET SCAN Nmap", "café", "日本語", "OpenSSH_7.2p2 Ubuntu", 42):
+        assert safe_text(text) == str(text)
+
+
+def test_text_output_cannot_reach_the_terminal():
+    out = render_text(1, "alert", "2026\x1b[2J", {"User-Agent": HOSTILE_UA},
+                      {"URL Path": "/a\nFake-Row: x"}, color=False)
+    assert "\x1b" not in out and "\x07" not in out
+    assert "\\x1b[2J" in out
+    # A newline in a value must not forge an extra line of output.
+    assert "Fake-Row" in out and "\nFake-Row" not in out
+
+
+def test_table_text_cannot_reach_the_terminal():
+    out = render_table_text([{"Signature": "ET x \x1b[31mRED"}])
+    assert "\x1b" not in out
+    assert "\\x1b[31mRED" in out
+
+
+def test_markdown_neutralises_links_images_and_html():
+    hostile = "![t](https://evil.example/p.png) <img src=x onerror=alert(1)> [click](https://evil.example)"
+    md = render_markdown([{**RECORD, "iocs": {"User-Agent": hostile}}])
+    ioc_section = md.split("**IOCs**")[1]
+    # Every syntax character survives only behind a backslash.
+    assert not re.search(r"(?<!\\)[<>\[\]!]", ioc_section)
+    assert "\\<img" in md and "\\!\\[t\\]" in md
+
+
+def test_markdown_keeps_underscores_literal():
+    """Unescaped, a_b_c renders as "abc", corrupting a copied indicator."""
+    md = render_markdown([{**RECORD, "key_details": {"Client Software": "OpenSSH_7.2_p2"}}])
+    assert "OpenSSH\\_7.2\\_p2" in md
+
+
+def test_markdown_shows_newlines_rather_than_breaking_the_table():
+    md = render_markdown([{**RECORD, "iocs": {"URL Path": "/a\n| forged | row |"}}])
+    assert "| forged |" not in md
+    assert "/a\\\\n\\| forged \\| row \\|" in md
+
+
+def test_csv_defuses_formulas():
+    rows = [{
+        "UA": '=HYPERLINK("https://evil.example","click")',
+        "Plus": "+1+1", "Minus": "-2+3", "At": "@SUM(A1)",
+        "Safe": "curl/8.0", "Count": -5,
+    }]
+    parsed = next(csv.DictReader(io.StringIO(render_csv(rows))))
+    assert parsed["UA"].startswith("'=")
+    assert parsed["Plus"] == "'+1+1"
+    assert parsed["Minus"] == "'-2+3"
+    assert parsed["At"] == "'@SUM(A1)"
+    assert parsed["Safe"] == "curl/8.0"
+    # Numbers are data, not text an attacker chose: left exactly as they are.
+    assert parsed["Count"] == "-5"
+
+
+def test_csv_escapes_control_characters():
+    out = render_csv([{"UA": HOSTILE_UA}])
+    assert "\x1b" not in out

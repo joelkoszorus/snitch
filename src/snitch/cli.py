@@ -1,4 +1,4 @@
-﻿"""Command-line interface for snitch."""
+"""Command-line interface for snitch."""
 import argparse
 import errno
 import os
@@ -176,7 +176,15 @@ def _run() -> None:
     if args.file is not None:
         path = Path(args.file)
         if not path.is_file():
-            print(f"snitch: file not found: {args.file}", file=sys.stderr)
+            reason = "not a file" if path.exists() else "file not found"
+            print(f"snitch: {reason}: {args.file}", file=sys.stderr)
+            sys.exit(1)
+        # Open it once now, so a permissions problem is a one-line error here
+        # rather than a traceback from the middle of the read.
+        try:
+            path.open("rb").close()
+        except OSError as exc:
+            print(f"snitch: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
             sys.exit(1)
 
     # Resolve --since up front so a bad value is a usage error, not an empty result.
@@ -220,11 +228,13 @@ def _run() -> None:
                 if observed is None or observed < since_cutoff:
                     continue
 
-            if args.limit is not None and emitted >= args.limit:
-                break
-
             emitted += 1
             yield norm
+            # Stop as soon as the last wanted event is out. Checking before the
+            # yield instead would read on to the next match first, which scans
+            # the rest of a file and blocks on a live pipe.
+            if args.limit is not None and emitted >= args.limit:
+                return
 
     count = 0
 
@@ -247,10 +257,15 @@ def _run() -> None:
         records = []
         for norm in matching():
             count += 1
+            result = extract(norm)
+            if not show_iocs:
+                # Dropped at the source, so every format honours --no-iocs and
+                # CSV keeps the Key Detail columns that share an IOC's name.
+                result = {"key_details": result["key_details"]}
             records.append({
                 "event_type": norm.get("event_type"),
                 "timestamp":  norm.get("timestamp"),
-                **extract(norm),
+                **result,
             })
         if records:
             if args.format == "json":
@@ -258,11 +273,7 @@ def _run() -> None:
             elif args.format == "markdown":
                 print(render_markdown(records, show_iocs=show_iocs))
             else:
-                rows = [flatten_record(r) for r in records]
-                if not show_iocs:
-                    ioc_fields = {k for r in records for k in (r.get("iocs") or {})}
-                    rows = [{k: v for k, v in row.items() if k not in ioc_fields} for row in rows]
-                print(render_csv(rows))
+                print(render_csv([flatten_record(r) for r in records]))
     else:
         # Stream text output, holding at most one record. The only reason to
         # look ahead is to decide whether headers carry an "EVENT #n" index,
@@ -272,7 +283,7 @@ def _run() -> None:
             print(render_text(
                 index=index,
                 event_type=target_type,
-                timestamp=norm.get("timestamp", "unknown"),
+                timestamp=norm.get("timestamp") or "unknown",
                 key_details=result["key_details"],
                 iocs=result["iocs"],
                 show_iocs=show_iocs,

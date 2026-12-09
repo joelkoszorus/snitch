@@ -68,6 +68,9 @@ def normalize(event: dict) -> dict:
         "proto":     _get(event, "proto",     "suricata.eve.proto",     "network.transport"),
         # Direction — top-level field in native EVE; also check legacy paths
         "flow_direction": _get(event, "direction", "flow.direction", "suricata.eve.flow.direction"),
+        # Who opened the flow. Suricata 7 records it on alerts, where src_ip is
+        # the triggering packet's source and so is the server on a to_client hit.
+        "flow_src_ip": _get(event, "flow.src_ip", "suricata.eve.flow.src_ip"),
         # Alert fields
         "alert_signature":  _get(event, "alert.signature",  "suricata.eve.alert.signature"),
         "alert_category":   _get(event, "alert.category",   "suricata.eve.alert.category"),

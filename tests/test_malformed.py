@@ -153,3 +153,28 @@ def test_cli_exits_cleanly_on_every_malformed_file(monkeypatch, capsys, path):
     except SystemExit as exc:
         code = exc.code
     assert code in (0, 1)
+
+
+# --- Hostile structure --------------------------------------------------------
+
+def test_nesting_too_deep_to_parse_is_a_warning(tmp_path, capsys):
+    path = tmp_path / "deep.ndjson"
+    path.write_text("[" * 200_000 + "\n" + '{"event_type": "alert"}\n', encoding="utf-8")
+    events = list(iter_events(str(path)))
+    assert events == [{"event_type": "alert"}]
+    assert "line 1" in capsys.readouterr().err
+
+
+def test_deeply_nested_arrays_do_not_exhaust_the_stack():
+    """The parser may accept nesting deeper than Python's recursion limit."""
+    nested = {"event_type": "alert"}
+    for _ in range(sys.getrecursionlimit() * 5):
+        nested = [nested]
+    assert list(loader._iter_parsed(nested)) == [{"event_type": "alert"}]
+
+
+def test_es_hit_whose_fields_is_not_an_object(tmp_path):
+    path = tmp_path / "es.ndjson"
+    path.write_text('{"_index": "x", "fields": "oops"}\n', encoding="utf-8")
+    events = list(iter_events(str(path)))
+    assert events == [{"_index": "x", "fields": "oops"}]

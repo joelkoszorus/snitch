@@ -62,7 +62,11 @@ def parse_since(value, now: datetime | None = None) -> datetime:
     if match:
         amount, unit = match.groups()
         reference = now or datetime.now(timezone.utc)
-        return reference - timedelta(**{_DURATION_UNITS[unit.lower()]: int(amount)})
+        try:
+            return reference - timedelta(**{_DURATION_UNITS[unit.lower()]: int(amount)})
+        except OverflowError:
+            # Further back than a datetime can go (year 1); a usage error, not a crash.
+            raise ValueError(f"--since value out of range: {value!r}") from None
 
     parsed = parse_timestamp(text)
     if parsed is None:

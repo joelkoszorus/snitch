@@ -23,7 +23,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   - Time observed, network direction, the full 5-tuple, and application protocol
   - Flow byte counts in each direction - useful for spotting exfil and beaconing
 - Extract **IOCs** where available (missing fields are silently skipped):
-  - Suspicious IP - context-aware: source for inbound, destination for outbound; inferred from RFC1918 ranges when direction is absent. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
+  - Suspicious IP - the external peer, whichever end of the flow it is on. Suricata's `direction` field only says which way the triggering packet travelled, so it is used to tell the client from the server, and the RFC1918 ranges decide which peer is external. An outbound C2 beacon therefore names the C2 server, not the infected host. When both peers are public or both private, the client is reported. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
   - Protocol string (TLS SNI, DNS query name, HTTP hostname, or transport protocol)
   - URL path
   - HTTP User-Agent
@@ -55,6 +55,10 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
   corrupt byte in a rotated log all produce a warning and the events that could
   still be read
 - Output as text, JSON, Markdown, or CSV
+- Safe to read, paste, and open even though most values were chosen by an attacker:
+  terminal escape sequences are shown rather than run, Markdown and HTML in a
+  value render as plain text in a ticket, and a CSV cell cannot become a
+  spreadsheet formula
 - **`--summary`** collapses repeated events into one row per signature/source/destination with a count and time window. Events with no signature are grouped by their most identifying field instead, so summarising DNS gives a row per domain
 - Filter by signature keyword, severity, time window, or event count
 
@@ -375,7 +379,10 @@ on the endpoint long after the addresses have gone stale.
 ### Markdown (`--format markdown`)
 
 A per-event section with Key Details and IOC tables, ready to paste into a ticket. Output is
-ASCII only, so it survives any ticketing system.
+ASCII only, so it survives any ticketing system. Characters with a meaning in Markdown or HTML
+are backslash-escaped, so a User-Agent such as `![x](https://attacker/p.png)` renders as text
+rather than as an image every analyst's browser fetches, and `a_b_c` stays `a_b_c` instead of
+turning into italics.
 
 ```bash
 snitch tests/samples/eve/dns_dga.ndjson --type dns --limit 1 --format markdown
@@ -394,7 +401,7 @@ snitch tests/samples/eve/dns_dga.ndjson --type dns --limit 1 --format markdown
 | Querying Host | 10.20.5.31 |
 | DNS Server | 91.219.236.53 |
 | Time Observed | 2026-03-11T04:00:00.000000+0000 |
-| Network Direction | Outbound -> Client |
+| Network Direction | Outbound -\> Client |
 | Source IP | 10.20.5.31 |
 | Source Port | 51000 |
 | Destination IP | 91.219.236.53 |
@@ -421,7 +428,9 @@ take the indicator slot and the infected host would appear nowhere in the IOC li
 
 One row per event, with a stable header covering every field seen across the whole run, which
 suits a spreadsheet of indicators. Columns absent from a given event are left empty rather
-than dropped.
+than dropped. A string that would start a spreadsheet formula (`=`, `+`, `-`, or `@`) gets a
+leading apostrophe, so a User-Agent of `=HYPERLINK(...)` is shown as text rather than run when
+the file is opened.
 
 ```bash
 snitch tests/samples/eve/flow_exfil.ndjson --type flow --limit 2 --format csv
@@ -451,11 +460,11 @@ from being reported as a tenfold egress anomaly.
 | `--since WHEN` | Show only events at or after `WHEN` - a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`) |
 | `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window |
 | `--limit N` | Show only the first N matching events. N must be at least 1. |
-| `--no-iocs` | Suppress the IOCs section |
+| `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON, and the IOC-only columns in CSV |
 | `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
 
-Exit codes: `0` on success, `1` when no events match or the file is missing, `2` on a usage
-error such as an unparseable `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
+Exit codes: `0` on success, `1` when no events match or the file is missing or unreadable,
+`2` on a usage error such as an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
 still counts as success, and Ctrl+C exits with `130`.
 
 ---

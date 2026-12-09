@@ -383,3 +383,79 @@ def test_severity_above_every_alert_keeps_them_all(monkeypatch, capsys, many_eve
                            "--format", "json")
     assert code == 0
     assert len(json.loads(out)) == 6
+
+
+# --- Audit fixes --------------------------------------------------------------
+
+class _LivePipe:
+    """stdin whose writer is still running: one event now, nothing after it yet."""
+
+    def __init__(self, first_line):
+        self._lines = iter([first_line])
+
+    def isatty(self):
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._lines)
+        except StopIteration:
+            raise AssertionError("read on past --limit; a live pipe would block here") from None
+
+
+def test_limit_stops_without_reading_ahead(monkeypatch, capsys):
+    line = json.dumps({"event_type": "alert", "timestamp": "2026-03-10T00:00:00Z",
+                       "alert": {"signature": "ET TEST"}}) + "\n"
+    monkeypatch.setattr(sys, "stdin", _LivePipe(line))
+    code, out, _ = run_cli(monkeypatch, capsys, "--limit", "1", "--format", "json")
+    assert code == 0
+    assert len(json.loads(out)) == 1
+
+
+def test_no_iocs_applies_to_json(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE, "--format", "json", "--no-iocs")
+    [record] = json.loads(out)
+    assert "iocs" not in record
+    assert record["key_details"]["Alert Signature"]
+
+
+def test_no_iocs_csv_keeps_key_details_that_share_an_ioc_name(monkeypatch, capsys):
+    path = str(Path(__file__).parent / "samples" / "eve" / "http_webshell.ndjson")
+    _, out, _ = run_cli(monkeypatch, capsys, path, "--type", "http", "--limit", "1",
+                        "--format", "csv", "--no-iocs")
+    header = next(csv.reader(io.StringIO(out)))
+    assert "URL Path" in header and "User-Agent" in header
+    assert "Suspicious IP" not in header
+
+
+def test_missing_timestamp_reads_unknown(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "nots.ndjson"
+    path.write_text('{"event_type": "alert", "alert": {"signature": "x"}}\n', encoding="utf-8")
+    _, out, _ = run_cli(monkeypatch, capsys, str(path), "--no-color")
+    assert "[alert]  unknown" in out
+    assert "None" not in out
+
+
+def test_directory_is_reported_as_not_a_file(monkeypatch, capsys, tmp_path):
+    code, _, err = run_cli(monkeypatch, capsys, str(tmp_path))
+    assert code == 1
+    assert "not a file" in err
+
+
+def test_unreadable_file_is_an_error_not_a_traceback(monkeypatch, capsys):
+    def denied(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "open", denied)
+    code, _, err = run_cli(monkeypatch, capsys, SAMPLE)
+    assert code == 1
+    assert "cannot read" in err and "Permission denied" in err
+
+
+def test_since_out_of_range_is_a_usage_error(monkeypatch, capsys):
+    code, _, err = run_cli(monkeypatch, capsys, SAMPLE, "--since", "99999999d")
+    assert code == 2
+    assert "out of range" in err
