@@ -12,10 +12,12 @@ ES field names instead, so a truncated export still yields a usable alert.
 Any of these may be gzip-compressed, as a rotated eve.json.1.gz is. That is
 detected from the content rather than the file name, on files and on stdin.
 """
+import glob
 import gzip
 import io
 import itertools
 import json
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -145,7 +147,13 @@ def _unwrap(raw) -> Iterator[dict]:
     yield raw
 
 
-def _iter_blob(content: str) -> Iterator[dict]:
+def _warn_line(label, lineno, exc) -> None:
+    """Report an unparseable line, naming its source: with several inputs,
+    "line 3" alone does not say which file to go and look at."""
+    print(f"Warning: {label}: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+
+
+def _iter_blob(content: str, label="stdin") -> Iterator[dict]:
     """Parse a string that may be a single JSON value or NDJSON (one object per line)."""
     content = content.strip()
     # File reads strip the BOM via utf-8-sig, but stdin does not: PowerShell
@@ -172,7 +180,7 @@ def _iter_blob(content: str) -> Iterator[dict]:
         try:
             yield from _iter_parsed(json.loads(line))
         except _PARSE_ERRORS as exc:
-            print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+            _warn_line(label, lineno, exc)
 
 
 def _is_gzip(path: Path) -> bool:
@@ -209,7 +217,7 @@ def _read_blob(path: Path) -> Iterator[dict]:
     """Read *path* whole and parse it. Used only for shapes that cannot stream."""
     with _open_text(path) as handle:
         content = "".join(_guarded(iter(lambda: handle.read(65536), ""), path))
-    yield from _iter_blob(content)
+    yield from _iter_blob(content, label=path)
 
 
 def _first_non_space_char(path: Path) -> str:
@@ -226,7 +234,7 @@ def _first_non_space_char(path: Path) -> str:
     return ""
 
 
-def _iter_ndjson(numbered_lines) -> Iterator[dict]:
+def _iter_ndjson(numbered_lines, label) -> Iterator[dict]:
     """Parse ``(lineno, line)`` pairs as NDJSON, warning on and skipping bad lines."""
     for lineno, line in numbered_lines:
         line = line.strip()
@@ -235,7 +243,7 @@ def _iter_ndjson(numbered_lines) -> Iterator[dict]:
         try:
             parsed = json.loads(line)
         except _PARSE_ERRORS as exc:
-            print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+            _warn_line(label, lineno, exc)
             continue
         yield from _iter_parsed(parsed)
 
@@ -274,11 +282,11 @@ def _iter_file(path: Path) -> Iterator[dict]:
                 if path.stat().st_size <= MAX_BLOB_BYTES:
                     yield from _read_blob(path)
                     return
-                print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+                _warn_line(path, lineno, exc)
             else:
                 yield from _iter_parsed(parsed)
             break
-        yield from _iter_ndjson(lines)
+        yield from _iter_ndjson(lines, path)
 
 
 def _stdin_text():
@@ -316,7 +324,7 @@ def _iter_stdin(handle) -> Iterator[dict]:
             continue
         if stripped.startswith("["):
             # A JSON array cannot be streamed; read the rest and parse it whole.
-            yield from _iter_blob("".join(head) + "".join(rest for _, rest in lines))
+            yield from _iter_blob("".join(head) + "".join(rest for _, rest in lines), "stdin")
             return
         try:
             parsed = json.loads(stripped)
@@ -328,14 +336,14 @@ def _iter_stdin(handle) -> Iterator[dict]:
                 if size > MAX_BLOB_BYTES:
                     break
             else:
-                yield from _iter_blob("".join(head) + "".join(rest for _, rest in ahead))
+                yield from _iter_blob("".join(head) + "".join(rest for _, rest in ahead), "stdin")
                 return
-            print(f"Warning: skipping malformed JSON on line {lineno}: {exc}", file=sys.stderr)
+            _warn_line("stdin", lineno, exc)
             lines = itertools.chain(ahead, lines)
         else:
             yield from _iter_parsed(parsed)
         break
-    yield from _iter_ndjson(lines)
+    yield from _iter_ndjson(lines, "stdin")
 
 
 def iter_events(source: str | None) -> Iterator[dict]:
@@ -361,3 +369,110 @@ def iter_events(source: str | None) -> Iterator[dict]:
                 handle.detach()
     else:
         yield from _iter_file(Path(source))
+
+
+# --- Choosing what to read ---------------------------------------------------
+
+# What a log file is called, as opposed to everything else Suricata keeps in
+# its log directory (fast.log, stats.log, suricata.log): eve.json and its
+# rotations (eve.json.1, eve.json.2.gz), and .ndjson or .jsonl exports.
+_LOG_NAME = re.compile(r"\.(?:nd)?jsonl?(?:\.|$)", re.IGNORECASE)
+_WILDCARD = re.compile(r"[*?[]")
+
+
+class InputError(ValueError):
+    """A path that cannot be read. *usage* marks a mistake in the arguments
+    themselves, which the CLI reports with a different exit code."""
+
+    def __init__(self, message: str, usage: bool = False):
+        super().__init__(message)
+        self.usage = usage
+
+
+def _readable(path: Path) -> OSError | None:
+    """The error opening *path* raises, or None when it can be read."""
+    try:
+        path.open("rb").close()
+    except OSError as exc:
+        return exc
+    return None
+
+
+def _directory_logs(directory: Path) -> list[Path]:
+    """The log files directly inside *directory*, oldest first.
+
+    Modification time puts rotated logs back in the order they were written
+    (eve.json.2.gz, eve.json.1, eve.json); gzip keeps the original file's
+    time, so compressing a rotation does not reorder it. Subdirectories are
+    not descended into, and an unreadable file is skipped with a warning
+    rather than stopping the run: a log directory often has root-only files.
+    """
+    logs = []
+    for entry in directory.iterdir():
+        if not entry.is_file() or not _LOG_NAME.search(entry.name):
+            continue
+        error = _readable(entry)
+        if error is not None:
+            print(f"Warning: skipping {entry}: {error.strerror or error}", file=sys.stderr)
+            continue
+        logs.append(entry)
+    return sorted(logs, key=lambda path: (path.stat().st_mtime, path.name))
+
+
+def expand_inputs(paths: list[str]) -> list[str | None]:
+    """Turn command-line paths into the sources to read, in reading order.
+
+    Each item is a file, a directory (its log files, oldest first), a
+    wildcard pattern (expanded here, since PowerShell does not expand them,
+    when nothing has that literal name), or "-" for stdin, returned as None.
+    No paths at all also means stdin. A file named twice is read once.
+
+    Everything is checked before anything is read, so a typo in the third
+    path fails the run up front instead of after two files of output.
+    Raises InputError naming the first path that cannot be used.
+    """
+    if not paths:
+        return [None]
+
+    sources: list[str | None] = []
+    seen: set = set()
+
+    def add(path: Path) -> None:
+        key = path.resolve()
+        if key not in seen:
+            seen.add(key)
+            sources.append(str(path))
+
+    for raw in paths:
+        if raw == "-":
+            if None in sources:
+                raise InputError("stdin (-) can only be read once", usage=True)
+            sources.append(None)
+            continue
+
+        path = Path(raw)
+        if path.is_dir():
+            logs = _directory_logs(path)
+            if not logs:
+                raise InputError(f"no JSON logs in directory: {raw}")
+            for log in logs:
+                add(log)
+        elif path.is_file():
+            error = _readable(path)
+            if error is not None:
+                raise InputError(f"cannot read {raw}: {error.strerror or error}")
+            add(path)
+        elif path.exists():
+            raise InputError(f"not a file or directory: {raw}")
+        elif _WILDCARD.search(raw):
+            matches = sorted(Path(match) for match in glob.glob(raw) if Path(match).is_file())
+            if not matches:
+                raise InputError(f"no files match: {raw}")
+            for match in matches:
+                error = _readable(match)
+                if error is not None:
+                    raise InputError(f"cannot read {match}: {error.strerror or error}")
+                add(match)
+        else:
+            raise InputError(f"file not found: {raw}")
+    return sources

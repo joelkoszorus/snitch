@@ -3,7 +3,6 @@ import argparse
 import errno
 import os
 import sys
-from pathlib import Path
 
 from snitch import __version__
 
@@ -34,11 +33,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="Extract key details and IOCs from Suricata EVE JSON logs.",
     )
     parser.add_argument(
-        "file",
-        nargs="?",
-        metavar="FILE",
-        help="EVE JSON log file, optionally gzip-compressed. Omit, or give -, "
-             "to read from stdin.",
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="EVE JSON log files or directories, optionally gzip-compressed. "
+             "A directory contributes its *.json, *.ndjson and *.jsonl files "
+             "(and their rotations), oldest first. Wildcards are expanded. "
+             "Omit, or give -, to read from stdin.",
     )
     parser.add_argument(
         "--format",
@@ -148,8 +149,6 @@ def main() -> None:
 def _run() -> None:
     parser = build_parser()
     args = parser.parse_args()
-    if args.file == "-":
-        args.file = None
     # Only alerts carry a signature or a severity, so with any other --type
     # these filters could only ever match nothing. Say so rather than report
     # an empty log.
@@ -163,7 +162,7 @@ def _run() -> None:
                              f"--type {args.event_type}")
 
     from snitch import summary as summary_mod
-    from snitch.loader import iter_events
+    from snitch.loader import InputError, expand_inputs, iter_events
     from snitch.normalize import normalize
     from snitch.extractors import get as get_extractor
     from snitch.formatter import (
@@ -172,20 +171,15 @@ def _run() -> None:
     )
     from snitch.timeutil import parse_since, parse_timestamp
 
-    # Validate file path before processing
-    if args.file is not None:
-        path = Path(args.file)
-        if not path.is_file():
-            reason = "not a file" if path.exists() else "file not found"
-            print(f"snitch: {reason}: {args.file}", file=sys.stderr)
-            sys.exit(1)
-        # Open it once now, so a permissions problem is a one-line error here
-        # rather than a traceback from the middle of the read.
-        try:
-            path.open("rb").close()
-        except OSError as exc:
-            print(f"snitch: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
-            sys.exit(1)
+    # Resolve every path before reading any, so a typo in the third one fails
+    # the run up front rather than after two files of output.
+    try:
+        sources = expand_inputs(args.paths)
+    except InputError as exc:
+        if exc.usage:
+            parser.error(str(exc))
+        print(f"snitch: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     # Resolve --since up front so a bad value is a usage error, not an empty result.
     since_cutoff = None
@@ -218,7 +212,7 @@ def _run() -> None:
 
     def _filtered():
         emitted = 0
-        for raw in iter_events(args.file):
+        for raw in (raw for source in sources for raw in iter_events(source)):
             norm = normalize(raw)
 
             if norm.get("event_type") != target_type:
@@ -296,7 +290,7 @@ def _run() -> None:
         # away, so there nothing is held back: every event is numbered and
         # printed (and flushed) the moment it arrives. --limit 1 can only ever
         # produce one event, so it needs neither the wait nor the number.
-        live = args.file is None and not sys.stdin.isatty()
+        live = None in sources and not sys.stdin.isatty()
         single = args.limit == 1
 
         def emit(index, norm, result, show_index):

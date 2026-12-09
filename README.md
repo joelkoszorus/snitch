@@ -12,7 +12,7 @@ Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and 
 
 ## Features
 
-- Parse Suricata EVE JSON from a file or stdin, gzip-compressed or not
+- Parse Suricata EVE JSON from files, whole log directories, or stdin, gzip-compressed or not
 - Extract structured **Key Details** per alert event:
   - Alert signature, signature ID (SID), category, and severity
   - Rule severity and confidence from the rule author's own metadata
@@ -95,7 +95,7 @@ pip install -e ".[dev]"  # editable install with pytest, for running the test su
 ## Usage
 
 ```text
-snitch [OPTIONS] [FILE]
+snitch [OPTIONS] [PATH ...]
 ```
 
 ### Examples
@@ -159,6 +159,21 @@ snitch /var/log/suricata/eve.json.1.gz --summary
 ssh sensor 'cat /var/log/suricata/eve.json' | snitch - --since 1h
 ```
 
+Give several files, or a whole log directory, and they are read as one log. A directory
+contributes the `eve.json` files and their rotations, oldest first, and leaves `fast.log`,
+`stats.log`, and subdirectories alone:
+
+```bash
+snitch /var/log/suricata --summary
+snitch eve.json.2.gz eve.json.1 eve.json --since 7d
+```
+
+Wildcards work in PowerShell too, where the shell passes them through unexpanded:
+
+```powershell
+snitch C:\suricata\log\eve.json* --type dns --summary
+```
+
 ---
 
 ## Input Format Compatibility
@@ -176,6 +191,15 @@ Input shape is detected automatically from the first non-whitespace character, s
 needed. Any of these shapes may also be gzip-compressed, on a file or on stdin. A `.gz` cut
 short, such as a rotation interrupted mid-compression, yields every event before the damage
 and a warning.
+
+Several paths are read one after another as a single log, so `--summary`, `--limit` and
+`--since` apply across all of them. Every path is checked before anything is read, and a
+missing or unreadable file stops the run with an error. In a directory, a file is picked up
+when its name contains `.json`, `.ndjson` or `.jsonl` (so `eve.json.1` and `eve.json.2.gz`
+count), the files are read oldest first by modification time, and one that cannot be read is
+skipped with a warning, since log directories often hold root-only files. Files named outright
+are read in the order given, a file named twice is read once, and warnings about a malformed
+line name the file it was in.
 
 Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
 On a pipe, text output prints each event the moment it arrives, numbered, rather than waiting
@@ -460,7 +484,7 @@ from being reported as a tenfold egress anomaly.
 
 | Flag | Description |
 | --- | --- |
-| `FILE` | Path to EVE JSON log file, plain or gzip-compressed. Omit it, or give `-`, to read from stdin. |
+| `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
 | `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
 | `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring (case-insensitive). Only alerts carry a signature, so combining it with any other `--type` is a usage error. |
@@ -471,7 +495,7 @@ from being reported as a tenfold egress anomaly.
 | `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON, and the IOC-only columns in CSV |
 | `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
 
-Exit codes: `0` on success, `1` when no events match or the file is missing or unreadable,
+Exit codes: `0` on success, `1` when no events match or a path is missing or unreadable,
 `2` on a usage error such as an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
 still counts as success. Ctrl+C exits with `130`, after printing what had been collected.
 
@@ -514,6 +538,7 @@ snitch/
 │   ├── test_cli.py
 │   ├── test_eve_samples.py   # every non-alert event type extracts and renders
 │   ├── test_formatter.py
+│   ├── test_inputs.py        # several files, log directories, and wildcards
 │   ├── test_loader.py
 │   ├── test_malformed.py     # damaged input degrades, never crashes
 │   ├── test_normalize.py

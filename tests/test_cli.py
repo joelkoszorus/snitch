@@ -108,7 +108,7 @@ def test_stream_without_isatty_is_treated_as_non_tty(monkeypatch):
 
 def test_parser_defaults():
     args = build_parser().parse_args([])
-    assert args.file is None
+    assert args.paths == []
     assert args.format == "text"
     assert args.event_type == "alert"
     assert args.no_color is False
@@ -439,10 +439,11 @@ def test_missing_timestamp_reads_unknown(monkeypatch, capsys, tmp_path):
     assert "None" not in out
 
 
-def test_directory_is_reported_as_not_a_file(monkeypatch, capsys, tmp_path):
+def test_directory_without_logs_is_an_error(monkeypatch, capsys, tmp_path):
+    (tmp_path / "fast.log").write_text("not eve\n", encoding="utf-8")
     code, _, err = run_cli(monkeypatch, capsys, str(tmp_path))
     assert code == 1
-    assert "not a file" in err
+    assert "no JSON logs in directory" in err
 
 
 def test_unreadable_file_is_an_error_not_a_traceback(monkeypatch, capsys):

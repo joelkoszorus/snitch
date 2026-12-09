@@ -6,6 +6,27 @@ All notable changes to snitch are recorded here. The format follows
 below 1.0, a minor release may change output that scripts depend on; those
 changes are listed under **Changed** and marked as such.
 
+## [Unreleased]
+
+### Added
+
+- Several paths at once, read in turn as one log, so `--summary`, `--limit` and
+  `--since` apply across all of them. A directory contributes its `eve.json`
+  files and rotations (names containing `.json`, `.ndjson` or `.jsonl`), oldest
+  first by modification time, without descending into subdirectories.
+- Wildcards in paths are expanded by snitch itself when nothing has that literal
+  name, so `eve.json*` works in PowerShell as it does in bash.
+- `-` can stand among other paths to read stdin at that point.
+
+### Changed
+
+- Every path is checked before anything is read: a missing or unreadable file
+  stops the run up front. An unreadable file found inside a directory is
+  skipped with a warning instead.
+- **Output change:** warnings about a malformed line name the file it was in
+  (`Warning: eve.json: skipping malformed JSON on line 3: ...`).
+- A directory given as a path is read rather than rejected.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
