@@ -1,175 +1,218 @@
-# Snitch 🫢
+<div align="center">
 
-A command-line tool for extracting and presenting structured intelligence from [Suricata](https://suricata.io/) EVE JSON logs. Designed for analysts who need to quickly pull key details and IOCs from raw event data without all the noise.
+# 🫢 Snitch
 
----
+**Turn noisy Suricata EVE JSON into report-ready key details and IOCs.**
 
-## Overview
+A zero-dependency command-line tool for security analysts who need the signal from an IDS log
+without wading through the rest of it.
 
-Suricata's EVE JSON output is verbose. `Snitch` cuts through that verbosity and surfaces the fields that matter most for triage and reporting such as alert signatures, network context, indicators of compromise, and more in a clean, readable format.
+[![Tests](https://github.com/joelkoszorus/snitch/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/joelkoszorus/snitch/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/joelkoszorus/snitch/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/joelkoszorus/snitch/actions/workflows/codeql.yml)
+[![Gitleaks](https://github.com/joelkoszorus/snitch/actions/workflows/gitleaks.yml/badge.svg?branch=main)](https://github.com/joelkoszorus/snitch/actions/workflows/gitleaks.yml)
+<br>
+[![Release](https://img.shields.io/github/v/release/joelkoszorus/snitch?label=release&color=informational)](https://github.com/joelkoszorus/snitch/releases)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
----
+[Quick start](#-quick-start) •
+[Features](#-features) •
+[Usage](#-usage) •
+[Output](#-output-formats) •
+[Input](#-input-formats) •
+[CLI reference](#-cli-reference) •
+[Changelog](CHANGELOG.md)
 
-## Features
-
-- Parse Suricata EVE JSON from files, whole log directories, or stdin, gzip-compressed or not
-- Extract structured **Key Details** per alert event:
-  - Alert signature, signature ID (SID), category, and severity
-  - Action - `allowed` or `blocked`, when an inline IPS recorded what it did
-  - Rule severity and confidence from the rule author's own metadata
-  - **CISA KEV** flag - surfaced when the rule is tagged as a known-exploited vulnerability
-  - CVE identifier, normalized from Suricata's `CVE_2021_41773` to `CVE-2021-41773`
-  - **MITRE ATT&CK** tactic and technique, rendered as `Discovery (TA0007)`
-  - Attack target and affected product
-  - Time observed, network direction (`Inbound`, `Outbound`, `Internal` between two private
-    hosts, or `External` between two public ones), the packet direction Suricata recorded,
-    the full 5-tuple with host names where the sensor knows them, and application protocol
-  - Flow byte counts in each direction - useful for spotting exfil and beaconing
-- Extract **IOCs** where available (missing fields are silently skipped):
-  - Suspicious IP - the external peer, whichever end of the flow it is on. Suricata's `direction` field only says which way the triggering packet travelled, so it is used to tell the client from the server, and the address ranges decide which peer is external. RFC1918 and the carrier-grade NAT range
-    `100.64.0.0/10`, which Tailscale also uses, count as internal. An outbound C2 beacon therefore names the C2 server, not the infected host. When both peers are public or both private, the client is reported. On a DNS lookup the external peer is the resolver rather than anything hostile, so the host that made the query is reported instead
-  - Protocol string (TLS SNI, DNS query name, HTTP hostname, or transport protocol)
-  - URL path
-  - HTTP User-Agent
-  - GeoIP country and city (recovered from Elasticsearch enrichment fields when not present in native EVE)
-  - Community ID - the correlation key for pivoting into Zeek, Arkime, or Elastic
-- Extract **beyond alerts** with `--type`, each event type getting the fields
-  and indicators that actually matter for it:
-  - `dns` - query name and type, response code, resolved addresses, and an
-    NXDOMAIN flag that makes a DGA burst visible under `--summary`. The
-    querying host and the resolver are named separately, so the resolver never
-    lands in a blocklist
-  - `http` - request line, status, content type, User-Agent, and whether the
-    probe was actually served
-  - `tls` - SNI, version, certificate subject and issuer, and the JA3/JA3S
-    fingerprints that survive domain and address rotation
-  - `flow` - state, age, packet and byte counts, and an egress ratio that
-    calls out lopsided outbound transfers
-  - `fileinfo` - file name, magic, size, and the MD5/SHA256 hashes
-  - `anomaly` - decoder, stream, and application-layer parser events
-  - `ssh` - client and server banners, the HASSH fingerprint of each side's
-    key exchange, and a flag on any side still offering SSH-1. The suspicious
-    peer's banner and HASSH become the IOCs, so a brute force names the
-    attacker's tool and a reverse tunnel names the server it reached
-- Accepts native Suricata EVE NDJSON **and** Elasticsearch/Kibana export format
-- Reads IDS alerts that reach Elasticsearch in Elastic Common Schema rather than as EVE,
-  such as UniFi CyberSecure's Suricata-based IPS sent as CEF through Filebeat, and the Kibana
-  security alerts raised on them
-- Handles single events or multi-event JSON arrays — paste directly from Kibana
-- Streams NDJSON line by line, so a multi-gigabyte `/var/log/suricata/eve.json` uses constant memory.
-  The same holds for a rotated `eve.json.1.gz` and for a pipe such as `zcat` or `tail -f`
-- Survives damaged input: truncated lines, a syslog preamble, a UTF-8 BOM, or a
-  corrupt byte in a rotated log all produce a warning and the events that could
-  still be read
-- Output as text, JSON, Markdown, or CSV
-- Safe to read, paste, and open even though most values were chosen by an attacker:
-  terminal escape sequences are shown rather than run, Markdown and HTML in a
-  value render as plain text in a ticket, and a CSV cell cannot become a
-  spreadsheet formula
-- **`--summary`** collapses repeated events into one row per signature/source/destination with a count and time window. Events with no signature are grouped by their most identifying field instead, so summarising DNS gives a row per domain
-- Filter by signature keyword, severity, time window, or event count
+</div>
 
 ---
-> This project is a work in progress. Some features may not work properly; fixes are actively being developed.
 
-## Installation
+> Snitch is a work in progress. Features and fixes are
+> actively being developed. While the version is below 1.0, a minor release may change
+> output that scripts depend on; the [changelog](CHANGELOG.md) marks those changes.
 
-Requires Python 3.10+. No additional dependencies.
+## 🔎 Why Snitch?
+
+Suricata's EVE JSON output is verbose. A single alert can run to well over a hundred fields,
+and some of them aren't needed when you are triaging or writing a ticket. Snitch reads the
+raw events and gives back the parts that do: what fired, who talked to whom, and which
+indicators are potentially worth pivoting on.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**What goes in**
+
+- Suricata EVE NDJSON, straight from `/var/log/suricata/eve.json`
+- Elasticsearch and Kibana exports, including whole `_search` responses
+- IDS alerts in Elastic Common Schema, such as UniFi CyberSecure
+- Single files, rotated `.gz` logs, whole directories, or stdin
+
+</td>
+<td width="50%" valign="top">
+
+**What comes out**
+
+- **Key details** per event: signature, severity, CVE, MITRE ATT&CK, 5-tuple
+- **IOCs**: suspicious peer, domain, URL, User-Agent, hashes, JA3, HASSH
+- **Summaries** that collapse thousands of events into a short table
+- Text, JSON, Markdown, or CSV
+
+</td>
+</tr>
+</table>
+
+```mermaid
+flowchart LR
+    A["eve.json<br/>.gz rotations<br/>log directory<br/>stdin / Kibana"] --> B["Load<br/><sub>stream, unwrap ES</sub>"]
+    B --> C["Normalize<br/><sub>EVE, ES, ECS</sub>"]
+    C --> D["Extract<br/><sub>per event type</sub>"]
+    D --> E["Filter<br/><sub>sig, severity, since</sub>"]
+    E --> F["Render<br/><sub>text, JSON, MD, CSV</sub>"]
+```
+
+## 🚀 Quick start
+
+Snitch needs Python 3.10 or newer and nothing else.
 
 ```bash
 git clone https://github.com/joelkoszorus/snitch.git
 cd snitch
 ./install.sh
+snitch /var/log/suricata/eve.json --summary
 ```
 
-`install.sh` creates a symlink at `~/.local/bin/snitch`, which is in `$PATH` by default on most Linux distributions. After that, `snitch` works as a bare command from any directory.
+`install.sh` creates a symlink at `~/.local/bin/snitch`, which is on `$PATH` by default on most
+Linux distributions. If it is not on yours, the script tells you and shows the one line to add
+to your shell config.
 
-If `~/.local/bin` is not in your PATH, the script will tell you and show the one line to add to your shell config.
+<details>
+<summary><b>Install as a Python package instead</b></summary>
 
-### Optional: install as a package
+<br>
 
 ```bash
-pip install .          # standard install
-pip install -e .       # editable/development install
+pip install .            # standard install
+pip install -e .         # editable install, for development
 pip install -e ".[dev]"  # editable install with pytest, for running the test suite
 ```
 
----
+You can also run the bare `./snitch` script from the repository without installing anything.
 
-## Usage
+</details>
+
+## ✨ Features
+
+### Alert intelligence
+
+Every alert is split into **Key Details**, which describe what happened, and **IOCs**, which
+are the values worth searching for elsewhere. Fields missing from the source event are
+skipped rather than printed empty.
+
+| Key Details | IOCs |
+| --- | --- |
+| Signature, signature ID (SID), category, severity | **Suspicious IP**: the external peer, whichever end it is on |
+| Action: `allowed` or `blocked`, when an inline IPS recorded it | Protocol string: TLS SNI, DNS query, HTTP host, or transport |
+| Rule severity and confidence from the rule author's metadata | URL path |
+| **CISA KEV** flag when the rule is tagged as known-exploited | HTTP User-Agent |
+| CVE, normalized from `CVE_2021_41773` to `CVE-2021-41773` | GeoIP country and city, recovered from Elasticsearch enrichment |
+| **MITRE ATT&CK** tactic and technique, as `Discovery (TA0007)` | **Community ID**, for pivoting into Zeek, Arkime, or Elastic |
+| Attack target and affected product | |
+| Network direction: `Inbound`, `Outbound`, `Internal`, or `External` | |
+| Full 5-tuple, with host names where the sensor knows them | |
+| Flow byte counts each way, for spotting exfil and beaconing | |
+
+<details>
+<summary><b>How Snitch decides which IP is suspicious</b></summary>
+
+<br>
+
+Suricata's `direction` field only says which way the triggering packet travelled. Snitch uses
+it to tell the client from the server, and then uses address ranges to decide which peer is
+external. RFC 1918 space and the carrier-grade NAT range `100.64.0.0/10` (which Tailscale also
+uses) count as internal.
+
+- An outbound C2 beacon therefore names the **C2 server**, not the infected host.
+- When both peers are public, or both are private, the client is reported.
+- On a DNS lookup the external peer is the resolver rather than anything hostile, so the host
+  that made the query is reported instead.
+
+</details>
+
+### Beyond alerts
+
+Pass `--type` to read other event types. Each one has its own extractor, with the fields and
+indicators that actually matter for it.
+
+| Type | What you get |
+| --- | --- |
+| `dns` | Query name and type, response code, resolved addresses, and an NXDOMAIN flag that makes a DGA burst visible under `--summary`. The querying host and the resolver are named separately, so the resolver never lands in a blocklist. |
+| `http` | Request line, status, content type, User-Agent, and whether the probe was actually served. |
+| `tls` | SNI, version, certificate subject and issuer, and the JA3/JA3S fingerprints that survive domain and address rotation. |
+| `flow` | State, age, packet and byte counts, and an egress ratio that calls out lopsided outbound transfers. |
+| `fileinfo` | File name, magic, size, and the MD5/SHA256 hashes. |
+| `anomaly` | Decoder, stream, and application-layer parser events. |
+| `ssh` | Client and server banners, the HASSH fingerprint of each side, and a flag on any side still offering SSH-1. A brute force names the attacker's tool, and a reverse tunnel names the server it reached. |
+
+### Built for real logs
+
+| | |
+| --- | --- |
+| 📦 **Zero dependencies** | Pure Python standard library. Nothing to install beyond Python itself. |
+| 🌊 **Streams large files** | NDJSON is read line by line, so a multi-gigabyte `eve.json` uses constant memory. The same holds for a rotated `eve.json.1.gz` and for a pipe such as `zcat` or `tail -f`. |
+| 🗂️ **Many inputs, one log** | Several files, whole log directories, and wildcards are read as a single log, oldest first. |
+| 🩹 **Survives damaged input** | Truncated lines, a syslog preamble, a UTF-8 BOM, or a corrupt byte in a rotated log produce a warning and every event that could still be read. |
+| 🛡️ **Safe on hostile data** | Most values were chosen by an attacker. Terminal escape sequences are shown rather than run, Markdown and HTML render as plain text in a ticket, and a CSV cell cannot become a spreadsheet formula. |
+| 📊 **Summaries** | `--summary` collapses repeated events into one row per signature, source, and destination, with a count and a time window. |
+| 🎯 **Filters** | Narrow by signature keyword, severity, time window, or event count. |
+
+## 🧰 Usage
 
 ```text
 snitch [OPTIONS] [PATH ...]
 ```
 
-### Examples
-
-Parse a local EVE log file:
+#### Triage an alert log
 
 ```bash
-snitch eve.json
+snitch eve.json                          # every alert, as readable text
+snitch eve.json --summary                # one row per signature/source/destination
+snitch eve.json --severity 1 --since 24h # only the most severe alerts from the last day
+snitch eve.json --sig "ET MALWARE"       # signature keyword, case-insensitive
+snitch eve.json --limit 10               # the first 10 matches
 ```
 
-Output as JSON:
+#### Write it up
 
 ```bash
-snitch eve.json --format json
+snitch eve.json --format markdown        # ticket-ready Markdown tables
+snitch eve.json --format csv > iocs.csv  # a spreadsheet of indicators
+snitch eve.json --format json            # for scripts and other tools
 ```
 
-Filter by signature keyword (case-insensitive):
+#### Hunt beyond alerts
 
-```bash
-snitch eve.json --sig "ET MALWARE"
-```
-
-Limit output to the first N matching events:
-
-```bash
-snitch eve.json --limit 10
-```
-
-Collapse a noisy log into one row per signature/source/destination:
-
-```bash
-snitch eve.json --summary
-```
-
-Show only the most severe alerts from the last 24 hours:
-
-```bash
-snitch eve.json --severity 1 --since 24h
-```
-
-Produce a ticket-ready Markdown block, or a spreadsheet of indicators:
-
-```bash
-snitch eve.json --format markdown
-snitch eve.json --format csv > iocs.csv
-```
-
-Look at something other than alerts. Spot a DGA burst by the domains that never
-resolved, or pull the JA3 fingerprints out of a beacon:
+Spot a DGA burst by the domains that never resolved, or pull the JA3 fingerprints out of a
+beacon:
 
 ```bash
 snitch eve.json --type dns --summary
 snitch eve.json --type tls --format csv > ja3.csv
 ```
 
-Read a rotated log as it is, or pipe one in. Compression is detected from the
-content, so no flag is needed, and `-` names stdin explicitly:
+#### Read logs where they live
 
-```bash
-snitch /var/log/suricata/eve.json.1.gz --summary
-ssh sensor 'cat /var/log/suricata/eve.json' | snitch - --since 1h
-```
-
-Give several files, or a whole log directory, and they are read as one log. A directory
-contributes the `eve.json` files and their rotations, oldest first, and leaves `fast.log`,
-`stats.log`, and subdirectories alone:
+Compression is detected from the content, so no flag is needed, and `-` names stdin
+explicitly. A directory contributes its `eve.json` files and their rotations, oldest first,
+and leaves `fast.log`, `stats.log`, and subdirectories alone.
 
 ```bash
 snitch /var/log/suricata --summary
+snitch /var/log/suricata/eve.json.1.gz --summary
 snitch eve.json.2.gz eve.json.1 eve.json --since 7d
+ssh sensor 'cat /var/log/suricata/eve.json' | snitch - --since 1h
 ```
 
 Wildcards work in PowerShell too, where the shell passes them through unexpanded:
@@ -178,74 +221,20 @@ Wildcards work in PowerShell too, where the shell passes them through unexpanded
 snitch C:\suricata\log\eve.json* --type dns --summary
 ```
 
----
+#### Query Elasticsearch directly
 
-## Input Format Compatibility
-
-`snitch` transparently handles multiple input shapes:
-
-| Format | Description | Memory |
-| --- | --- | --- |
-| Native EVE NDJSON | One JSON object per line from `/var/log/suricata/eve.json` | Streamed line by line - constant regardless of file size |
-| Elasticsearch hit | `{"_index": ..., "_source": {...}, "fields": {...}}` - raw EVE is extracted from `message`; otherwise the stored `_source` document is read, or the event is rebuilt from the flat dotted field names in `fields` | Streamed when NDJSON, buffered when wrapped in an array |
-| Search response | `{"hits": {"hits": [...]}}` as the Elasticsearch `_search` API returns it, so a query can be piped straight in | Read whole |
-| JSON array | Array of any of the above | Read whole; a JSON array cannot be parsed incrementally |
-| Pretty-printed object | A single event spanning multiple lines | Read whole |
-
-Input shape is detected automatically from the first non-whitespace character, so no flag is
-needed.
-
-An Elasticsearch document need not be Suricata EVE. An IDS event in Elastic Common Schema,
-such as a UniFi CyberSecure alert that Filebeat's CEF module indexed, or a Kibana security
-alert raised on one, is read as an alert: the signature, SID and category come from `rule.*`
-or UniFi's CEF fields, and the event time from `kibana.alert.original_time` rather than the
-moment the Kibana rule ran. UniFi reports a risk level instead of a severity, and `high`,
-`medium` and `low` are read as Suricata severities 1, 2 and 3, which is how they line up with
-the rule's priority. Where the sensor records the network direction itself it is believed for
-the label, since it knows its own interfaces. When UniFi recognises a client it sends the
-client's name instead of its address, and that name is shown as the Source Host. Kibana
-alerts from rules that are not IDS signatures, such as a new client joining, are left out.
+A `_search` response can be piped straight in:
 
 ```bash
 curl -s -u "$ES_USER" "https://localhost:9200/filebeat-*/_search?size=100&q=event.kind:alert" | snitch - --summary
-``` Any of these shapes may also be gzip-compressed, on a file or on stdin. A `.gz` cut
-short, such as a rotation interrupted mid-compression, yields every event before the damage
-and a warning.
+```
 
-Several paths are read one after another as a single log, so `--summary`, `--limit` and
-`--since` apply across all of them. Every path is checked before anything is read, and a
-missing or unreadable file stops the run with an error. In a directory, a file is picked up
-when its name contains `.json`, `.ndjson` or `.jsonl` (so `eve.json.1` and `eve.json.2.gz`
-count), the files are read oldest first by modification time, and one that cannot be read is
-skipped with a warning, since log directories often hold root-only files. Files named outright
-are read in the order given, a file named twice is read once, and warnings about a malformed
-line name the file it was in.
+## 🧾 Output formats
 
-Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
-On a pipe, text output prints each event the moment it arrives, numbered, rather than waiting
-to see whether another follows. Ctrl+C ends the run and still prints whatever JSON, CSV,
-Markdown, or `--summary` output had been collected.
-Text pasted at an interactive prompt is read whole, since it is most often one pretty-printed
-event copied from Kibana.
-
- Note that `--format json` and `--format csv` also hold their records in memory, since
-a JSON array has to be closed and a CSV header has to cover every column - reach for
-`--summary` or `--limit` when working against a very large log.
-
-A UTF-8 BOM is stripped transparently, and a byte that is not valid UTF-8 is replaced rather
-than aborting the run. Lines that do not parse are reported on stderr and skipped, so a log
-still being written to, or one whose first line is a syslog preamble, yields every event that
-survived. Detection of a pretty-printed object applies only below 64 MB, because a truncated
-write at the head of a production log looks identical and must not turn a streaming read into
-a whole-file one.
-
----
-
-## Output
-
-Every block below is real output, and the command above it reproduces it against a file in
-[tests/samples/](tests/samples/). Nothing here is illustrative. The two summary blocks show
-the first rows of a longer table; every other block is complete.
+> [!TIP]
+> Every block below is real output, and the command above it reproduces it against a file in
+> [`tests/samples/`](tests/samples/). The two summary blocks show the first rows of a longer
+> table; every other block is complete.
 
 ### Text (default)
 
@@ -296,7 +285,10 @@ Fields with no value in the source event are omitted, so a sparse alert stays sh
 Protocol String here is a bare address because that request carried an IP in its Host header,
 which is itself worth noticing.
 
-### Other event types (`--type`)
+<details>
+<summary><b>Other event types</b> (<code>--type tls</code>)</summary>
+
+<br>
 
 Each event type gets the fields that matter for it rather than a generic dump. A TLS record
 carries no payload, so the handshake is the whole story: the SNI names the destination and the
@@ -341,7 +333,12 @@ Note the Suspicious IP. Direction was not recorded on this event, so it was infe
 address ranges: an internal host reaching a public one is outbound, which makes the
 destination the indicator rather than the victim.
 
-### Summary (`--summary`)
+</details>
+
+<details>
+<summary><b>Summary</b> (<code>--summary</code>)</summary>
+
+<br>
 
 ```bash
 snitch tests/samples/real/honeypot-2018-eve.ndjson --summary
@@ -382,7 +379,12 @@ Count  Severity  Signature ID  Signature                                        
 
 `--summary` works with every `--format`.
 
-### JSON (`--format json`)
+</details>
+
+<details>
+<summary><b>JSON</b> (<code>--format json</code>)</summary>
+
+<br>
 
 ```bash
 snitch tests/samples/eve/fileinfo_dropper.ndjson --type fileinfo --limit 1 --format json
@@ -431,7 +433,12 @@ schema. IOCs still omit missing fields entirely. `fileinfo` is the one event typ
 a hash, which is the indicator that travels furthest: it can be searched in threat intel and
 on the endpoint long after the addresses have gone stale.
 
-### Markdown (`--format markdown`)
+</details>
+
+<details>
+<summary><b>Markdown</b> (<code>--format markdown</code>)</summary>
+
+<br>
 
 A per-event section with Key Details and IOC tables, ready to paste into a ticket. Output is
 ASCII only, so it survives any ticketing system. Characters with a meaning in Markdown or HTML
@@ -479,7 +486,12 @@ named outright: the domain is the indicator, and the Querying Host is the machin
 look at. The same applies to an alert fired on a DNS query, where the resolver would otherwise
 take the indicator slot and the infected host would appear nowhere in the IOC list.
 
-### CSV (`--format csv`)
+</details>
+
+<details>
+<summary><b>CSV</b> (<code>--format csv</code>)</summary>
+
+<br>
 
 One row per event, with a stable header covering every field seen across the whole run, which
 suits a spreadsheet of indicators. Columns absent from a given event are left empty rather
@@ -501,30 +513,136 @@ Egress Ratio is empty on both rows above because these are ordinary sessions. It
 filled in once a flow pushes out enough to be worth asking about, which keeps a DNS query
 from being reported as a tenfold egress anomaly.
 
----
+</details>
 
-## CLI Reference
+## 📥 Input formats
+
+Input shape is detected automatically from the first non-whitespace character, so no flag is
+needed. Any of these shapes may also be gzip-compressed, on a file or on stdin.
+
+| Format | Description | Memory |
+| --- | --- | --- |
+| Native EVE NDJSON | One JSON object per line from `/var/log/suricata/eve.json` | Streamed line by line, constant regardless of file size |
+| Elasticsearch hit | `{"_index": ..., "_source": {...}, "fields": {...}}`. Raw EVE is extracted from `message`; otherwise the stored `_source` document is read, or the event is rebuilt from the flat dotted field names in `fields` | Streamed when NDJSON, buffered when wrapped in an array |
+| Search response | `{"hits": {"hits": [...]}}` as the Elasticsearch `_search` API returns it | Read whole |
+| JSON array | An array of any of the above, such as a paste from Kibana | Read whole, since a JSON array cannot be parsed incrementally |
+| Pretty-printed object | A single event spanning multiple lines | Read whole |
+
+> [!NOTE]
+> `--format json` and `--format csv` hold their records in memory, since a JSON array has to
+> be closed and a CSV header has to cover every column. Reach for `--summary` or `--limit`
+> when working against a very large log.
+
+<details>
+<summary><b>Elastic Common Schema: UniFi and Kibana security alerts</b></summary>
+
+<br>
+
+An Elasticsearch document need not be Suricata EVE. An IDS event in Elastic Common Schema,
+such as a UniFi CyberSecure alert that Filebeat's CEF module indexed, or a Kibana security
+alert raised on one, is read as an alert:
+
+- The signature, SID, and category come from `rule.*` or UniFi's CEF fields.
+- The event time comes from `kibana.alert.original_time`, not the moment the Kibana rule ran.
+- UniFi reports a risk level instead of a severity. `high`, `medium`, and `low` are read as
+  Suricata severities 1, 2, and 3, which is how they line up with the rule's priority.
+- Where the sensor records the network direction itself, it is believed for the label, since
+  it knows its own interfaces.
+- When UniFi recognises a client it sends the client's name instead of its address, and that
+  name is shown as the Source Host.
+- Kibana alerts from rules that are not IDS signatures, such as a new client joining, are
+  left out.
+
+</details>
+
+<details>
+<summary><b>Several files and log directories</b></summary>
+
+<br>
+
+Several paths are read one after another as a single log, so `--summary`, `--limit`, and
+`--since` apply across all of them.
+
+- Every path is checked before anything is read, and a missing or unreadable file stops the
+  run with an error.
+- In a directory, a file is picked up when its name contains `.json`, `.ndjson`, or `.jsonl`,
+  so `eve.json.1` and `eve.json.2.gz` count. Files are read oldest first by modification time.
+- A file inside a directory that cannot be read is skipped with a warning, since log
+  directories often hold root-only files.
+- Files named outright are read in the order given, and a file named twice is read once.
+- Warnings about a malformed line name the file it was in.
+
+</details>
+
+<details>
+<summary><b>Pipes and stdin</b></summary>
+
+<br>
+
+Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
+On a pipe, text output prints each event the moment it arrives, numbered, rather than waiting
+to see whether another follows. Ctrl+C ends the run and still prints whatever JSON, CSV,
+Markdown, or `--summary` output had been collected.
+
+Text pasted at an interactive prompt is read whole, since it is most often one pretty-printed
+event copied from Kibana.
+
+</details>
+
+<details>
+<summary><b>Damaged and unusual input</b></summary>
+
+<br>
+
+- A UTF-8 BOM is stripped transparently, and a byte that is not valid UTF-8 is replaced
+  rather than aborting the run.
+- Lines that do not parse are reported on stderr and skipped, so a log still being written
+  to, or one whose first line is a syslog preamble, yields every event that survived.
+- A `.gz` cut short, such as a rotation interrupted mid-compression, yields every event before
+  the damage and a warning.
+- Detection of a pretty-printed object applies only below 64 MB, because a truncated write at
+  the head of a production log looks identical and must not turn a streaming read into a
+  whole-file one.
+
+</details>
+
+## 📖 CLI reference
 
 | Flag | Description |
 | --- | --- |
 | `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
-| `--format` | Output format: `text` (default), `json`, `markdown`, or `csv` |
-| `--type TYPE` | Filter by event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. Each has its own extractor. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
-| `--sig PATTERN` | Filter alerts by signature substring (case-insensitive). Only alerts carry a signature, so combining it with any other `--type` is a usage error. |
-| `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. N must be at least 1, and since only alerts carry a severity, combining it with any other `--type` is a usage error. |
-| `--since WHEN` | Show only events at or after `WHEN` - a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`) |
-| `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window |
-| `--limit N` | Show only the first N matching events. N must be at least 1. |
-| `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON, and the IOC-only columns in CSV |
-| `--no-color` | Disable colored output. Color is also disabled automatically when stdout is not a TTY, or when the `NO_COLOR` environment variable is set. |
+| `--format FORMAT` | Output format: `text` (default), `json`, `markdown`, or `csv`. |
+| `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
+| `--sig PATTERN` | Filter alerts by signature substring, case-insensitive. Alerts only. |
+| `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Alerts only. |
+| `--since WHEN` | Show only events at or after `WHEN`: a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`). |
+| `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window. |
+| `--limit N` | Show only the first N matching events. |
+| `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON, and the IOC-only columns in CSV. |
+| `--no-color` | Disable colored output. Color is also off when stdout is not a TTY or when `NO_COLOR` is set. |
+| `--version` | Print the version and exit. |
+| `-h`, `--help` | Show help and exit. |
 
-Exit codes: `0` on success, `1` when no events match or a path is missing or unreadable,
-`2` on a usage error such as an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. A reader that closes the pipe early, as `head` does,
-still counts as success. Ctrl+C exits with `130`, after printing what had been collected.
+### Exit codes
 
----
+| Code | Meaning |
+| :---: | --- |
+| `0` | Success. A reader that closes the pipe early, as `head` does, still counts as success. |
+| `1` | No events matched, or a path is missing or unreadable. |
+| `2` | Usage error: an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. |
+| `130` | Interrupted with Ctrl+C, after printing what had been collected. |
 
-## Project Structure
+## 🔧 Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest
+```
+
+<details>
+<summary><b>Project structure</b></summary>
+
+<br>
 
 ```text
 snitch/
@@ -534,7 +652,7 @@ snitch/
 │   └── snitch/
 │       ├── __init__.py       # version
 │       ├── cli.py            # argument parsing and pipeline orchestration
-│       ├── loader.py         # EVE JSON reader - streams NDJSON, handles ES and array formats
+│       ├── loader.py         # EVE JSON reader: streams NDJSON, handles ES and array formats
 │       ├── normalize.py      # field normalization across EVE variants
 │       ├── formatter.py      # text, JSON, Markdown, and CSV rendering
 │       ├── summary.py        # event deduplication and aggregation
@@ -551,7 +669,7 @@ snitch/
 │           ├── ssh.py
 │           └── tls.py
 ├── tests/
-│   ├── samples/              # sample corpus - see tests/samples/README.md
+│   ├── samples/              # sample corpus, see tests/samples/README.md
 │   │   ├── kibana/           # elasticsearch/kibana exports
 │   │   ├── eve/              # synthesized native NDJSON, one file per event type
 │   │   ├── ecs/              # synthesized UniFi alerts in ECS, from Filebeat and Kibana
@@ -560,6 +678,7 @@ snitch/
 │   │   └── large/            # gzipped 5,000-event log for the memory tests
 │   ├── test_alert_extractor.py
 │   ├── test_cli.py
+│   ├── test_dns_roles.py     # querying host and resolver are never confused
 │   ├── test_ecs.py           # IDS alerts in Elastic Common Schema (UniFi, Kibana)
 │   ├── test_eve_samples.py   # every non-alert event type extracts and renders
 │   ├── test_formatter.py
@@ -578,46 +697,53 @@ snitch/
 └── README.md
 ```
 
----
+</details>
 
-## Sample Corpus
+<details>
+<summary><b>Sample corpus</b></summary>
 
-`tests/samples/` is organised by the behavior each group of fixtures guards,
-rather than by where the data came from:
+<br>
+
+`tests/samples/` is organised by the behavior each group of fixtures guards, rather than by
+where the data came from:
 
 | Directory | Holds | Guards |
 | --- | --- | --- |
 | `kibana/` | Elasticsearch/Kibana exports | The ES-hit unwrapping path and Logstash GeoIP enrichment |
 | `eve/` | Synthesized native NDJSON, one file per event type | The streaming loader and every extractor beyond `alert` |
-| `ecs/` | Synthesized UniFi IDS alerts in Elastic Common Schema: a Kibana security alert and a Filebeat search response | Alerts that never were EVE, and the `_source`, dotted-key and search-response unwrapping |
+| `ecs/` | Synthesized UniFi IDS alerts in Elastic Common Schema: a Kibana security alert and a Filebeat search response | Alerts that never were EVE, and the `_source`, dotted-key, and search-response unwrapping |
 | `real/` | A genuine honeypot capture, vendored under MIT | The assumptions only real data breaks |
 | `malformed/` | Truncated, BOM-prefixed, and non-UTF-8 input | That damaged input degrades with a warning rather than a traceback |
 | `large/` | 5,000 alerts, gzipped | That memory stays flat as event count grows |
 
-The synthesized fixtures are written against the Suricata EVE JSON schema and
-exist to reach a specific code path. The real data is not shaped by anyone's
-idea of what the parser expects, which is why it keeps finding the things the
-synthesized fixtures miss: no `community_id`, no rule metadata, naive
-timestamps, and SSH handshakes logged before HASSH existed.
+The synthesized fixtures are written against the Suricata EVE JSON schema and exist to reach
+a specific code path. The real data is not shaped by anyone's idea of what the parser expects,
+which is why it keeps finding the things the synthesized fixtures miss: no `community_id`, no
+rule metadata, naive timestamps, and SSH handshakes logged before HASSH existed.
 
 See [tests/samples/README.md](tests/samples/README.md) for the conventions, and
-[tests/samples/real/PROVENANCE.md](tests/samples/real/PROVENANCE.md) for the
-source and licence of the vendored capture.
+[tests/samples/real/PROVENANCE.md](tests/samples/real/PROVENANCE.md) for the source and
+licence of the vendored capture.
 
----
+</details>
 
-## CI Workflows
+<details>
+<summary><b>CI workflows</b></summary>
+
+<br>
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| **Tests** | Push / PR to `main` | Runs the `pytest` suite on Linux and Windows against Python 3.10 (the declared minimum) and 3.13. |
-| **CodeQL Analysis** | Push / PR to `main`, weekly (Mon 08:00 UTC), or manually | Static analysis of Python source using GitHub's `security-extended` query suite. Flags injection, path traversal, insecure deserialization, and other CWEs. Results appear in the repo's Security → Code scanning tab. |
-| **Gitleaks Secret Scan** | Push / PR to `main` | Scans the full git history for accidentally committed secrets — API keys, tokens, private keys, credentials — using Gitleaks' built-in ruleset (150+ detectors). Fails the check if a match is found. |
+| **Tests** | Push or PR to `main` | Runs the `pytest` suite on Linux and Windows against Python 3.10 (the declared minimum) and 3.13. |
+| **CodeQL Analysis** | Push or PR to `main`, weekly (Mon 08:00 UTC), or manually | Static analysis of the Python source with GitHub's `security-extended` query suite. Flags injection, path traversal, insecure deserialization, and other CWEs. Results appear under Security, Code scanning. |
+| **Gitleaks Secret Scan** | Push or PR to `main` | Scans the full git history for accidentally committed secrets such as API keys, tokens, private keys, and credentials, using Gitleaks' built-in ruleset. Fails the check on a match. |
 
----
+</details>
 
-## License
+## 📄 License
 
-MIT - see [LICENSE](LICENSE).
+Released under the MIT License. See [LICENSE](LICENSE).
 
----
+<div align="center">
+<sub><a href="#-snitch">Back to top ↑</a></sub>
+</div>
