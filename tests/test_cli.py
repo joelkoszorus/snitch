@@ -318,6 +318,71 @@ def test_list_rejects_an_empty_name(monkeypatch, capsys, many_events):
     assert "needs the name of an IOC" in err
 
 
+def test_fields_trims_text_to_the_names_given(monkeypatch, capsys):
+    code, out, err = run_cli(monkeypatch, capsys, SAMPLE, "--no-color",
+                             "--fields", "suspicious ip, CVE,alert signature")
+    assert code == 0 and err == ""
+    lines = [line.split(":")[0].strip() for line in out.splitlines() if line.startswith("  ")]
+    # Case-insensitive, shown under their own names, in the order asked for
+    # within each section: Key Details first, then IOCs.
+    assert lines == ["CVE", "Alert Signature", "Suspicious IP"]
+
+
+def test_fields_drops_a_section_left_empty(monkeypatch, capsys):
+    _, out, _ = run_cli(monkeypatch, capsys, SAMPLE, "--no-color", "--fields", "Suspicious IP")
+    assert "KEY DETAILS" not in out
+    assert "Suspicious IP:" in out
+
+
+def test_fields_orders_csv_columns_as_asked(monkeypatch, capsys):
+    path = str(Path(__file__).parent / "samples" / "eve" / "tls_beacon.ndjson")
+    _, out, _ = run_cli(monkeypatch, capsys, path, "--type", "tls", "--format", "csv",
+                        "--fields", "JA3 Hash,Domain,Source IP")
+    header = next(csv.reader(io.StringIO(out)))
+    assert header == ["Event Type", "Timestamp", "JA3 Hash", "Domain", "Source IP"]
+
+
+def test_fields_keeps_json_structure_and_nulls(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "json",
+                        "--fields", "Source Host,Suspicious IP")
+    record = json.loads(out)[0]
+    assert record["key_details"] == {"Source Host": None}
+    assert record["iocs"] == {"Suspicious IP": "203.0.113.9"}
+    assert record["event_type"] == "alert" and record["timestamp"]
+
+
+def test_fields_selects_summary_columns(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--summary", "--format", "json",
+                        "--fields", "signature,count")
+    assert json.loads(out)[0] == {"Signature": "ET TEST Repeated", "Count": 4}
+
+
+def test_fields_warns_about_a_name_no_event_carries(monkeypatch, capsys, many_events):
+    code, out, err = run_cli(monkeypatch, capsys, many_events, "--format", "ndjson",
+                             "--fields", "Suspicious IP,JA3 Hash")
+    assert code == 0
+    assert len(out.splitlines()) == 6
+    assert "no matching event has a field named 'JA3 Hash'" in err
+    assert "fields seen:" in err and "Alert Signature" in err
+
+
+def test_fields_matching_nothing_at_all_fails(monkeypatch, capsys, many_events):
+    code, _, err = run_cli(monkeypatch, capsys, many_events, "--fields", "Nope")
+    assert code == 1
+    assert "'Nope'" in err
+
+
+@pytest.mark.parametrize("extra, message", [
+    (["--fields", " , "], "needs at least one field name"),
+    (["--fields", "Count,Sig", "--summary"], "unknown: Sig"),
+    (["--fields", "Domain", "--list", "Domain"], "cannot be used with --fields"),
+])
+def test_fields_usage_errors(monkeypatch, capsys, many_events, extra, message):
+    code, _, err = run_cli(monkeypatch, capsys, many_events, *extra)
+    assert code == 2
+    assert message in err
+
+
 def test_csv_output_is_valid(monkeypatch, capsys, many_events):
     _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "csv")
     rows = list(csv.DictReader(io.StringIO(out)))

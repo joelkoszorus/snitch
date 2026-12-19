@@ -17,6 +17,9 @@ changes are listed under **Changed** and marked as such.
   first seen, such as `--list "Suspicious IP"` for a blocklist. The name is
   case-insensitive, and a name no event carries is reported with the IOC
   names that were seen.
+- `--fields NAMES`: show only the named Key Details and IOCs, comma-separated
+  and case-insensitive, in every format; CSV columns follow the order given.
+  With `--summary`, it picks summary columns.
 
 ## [0.3.0] - 2026-12-08
 

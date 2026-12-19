@@ -192,6 +192,7 @@ snitch eve.json --format csv > iocs.csv  # a spreadsheet of indicators
 snitch eve.json --format json            # one JSON array, for scripts and other tools
 snitch eve.json --format ndjson          # one JSON object per line, streamed, for jq
 snitch eve.json --list "Suspicious IP"   # each value of one IOC once, ready for a blocklist
+snitch eve.json --format csv --fields "Alert Signature,Suspicious IP,Community ID"  # just those columns
 ```
 
 #### Hunt beyond alerts
@@ -662,12 +663,13 @@ event copied from Kibana.
 | --- | --- |
 | `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
 | `--format FORMAT` | Output format: `text` (default), `json`, `ndjson`, `markdown`, or `csv`. `ndjson` writes one JSON object per line as each event is read. |
-| `--list FIELD` | Print each unique value of one IOC, such as `"Suspicious IP"`, `Domain`, or `"JA3 Hash"`, one per line in the order first seen. The name is case-insensitive. Cannot be combined with `--format`, `--summary`, or `--no-iocs`. |
+| `--list FIELD` | Print each unique value of one IOC, such as `"Suspicious IP"`, `Domain`, or `"JA3 Hash"`, one per line in the order first seen. The name is case-insensitive. Cannot be combined with `--format`, `--summary`, `--fields`, or `--no-iocs`. |
 | `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring, case-insensitive. Alerts only. |
 | `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Alerts only. |
 | `--since WHEN` | Show only events at or after `WHEN`: a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`). |
 | `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window. |
+| `--fields NAMES` | Show only these Key Details and IOCs, comma-separated and case-insensitive, in the order given. Event type and timestamp always stay. With `--summary`, name summary columns instead. A name no event carries is reported with the fields that were seen. |
 | `--limit N` | Show only the first N matching events. |
 | `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON and NDJSON, and the IOC-only columns in CSV. |
 | `--no-color` | Disable colored output. Color is also off when stdout is not a TTY or when `NO_COLOR` is set. |

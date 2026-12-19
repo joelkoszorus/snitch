@@ -23,6 +23,35 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _field_names(text: str) -> list[str]:
+    """argparse type for --fields: comma-separated names, each kept once."""
+    names = []
+    seen = set()
+    for name in (part.strip() for part in text.split(",")):
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
+    if not names:
+        raise argparse.ArgumentTypeError("needs at least one field name")
+    return names
+
+
+def _select_fields(section: dict, wanted: list[str], matched: set) -> dict:
+    """*section* trimmed to the fields named in *wanted*, in that order.
+
+    Names match case-insensitively; each one found is added to *matched* so
+    the caller can report a name that no event carried.
+    """
+    by_name = {name.casefold(): name for name in section}
+    picked = {}
+    for name in wanted:
+        actual = by_name.get(name.casefold())
+        if actual is not None:
+            picked[actual] = section[actual]
+            matched.add(name.casefold())
+    return picked
+
+
 def _list_values(name: str, value) -> list[str]:
     """The separate values one IOC holds, for --list.
 
@@ -109,6 +138,14 @@ def build_parser() -> argparse.ArgumentParser:
              "destination with a count and time window",
     )
     parser.add_argument(
+        "--fields",
+        type=_field_names,
+        metavar="NAMES",
+        help="Show only these fields, comma-separated and case-insensitive, "
+             "such as 'Alert Signature,Suspicious IP'. Event type and "
+             "timestamp always stay. With --summary, name summary columns.",
+    )
+    parser.add_argument(
         "--no-iocs",
         action="store_true",
         help="Suppress the IOCs section",
@@ -188,17 +225,32 @@ def _run() -> None:
             parser.error("--list prints IOC values and cannot be used with --summary")
         if args.no_iocs:
             parser.error("--list prints IOC values and cannot be used with --no-iocs")
+        if args.fields:
+            parser.error("--list already picks one field and cannot be used with --fields")
 
     from snitch import summary as summary_mod
     from snitch.loader import InputError, expand_inputs, iter_events
     from snitch.normalize import normalize
     from snitch.extractors import get as get_extractor
     from snitch.formatter import (
-        flatten_record, render_csv, render_json, render_markdown,
+        column_union, flatten_record, render_csv, render_json, render_markdown,
         render_ndjson_line, render_table_markdown, render_table_text,
         render_text, safe_text,
     )
     from snitch.timeutil import parse_since, parse_timestamp
+
+    # Summary rows always carry the same columns, so --fields can be checked
+    # against them before anything is read.
+    summary_columns = summary_mod.COLUMNS
+    if args.summary and args.fields:
+        matched = set()
+        summary_columns = list(_select_fields(
+            dict.fromkeys(summary_mod.COLUMNS), args.fields, matched))
+        unknown = [n for n in args.fields if n.casefold() not in matched]
+        if unknown:
+            parser.error(f"--fields with --summary takes the summary columns "
+                         f"({', '.join(summary_mod.COLUMNS)}); unknown: "
+                         f"{', '.join(unknown)}")
 
     # Resolve every path before reading any, so a typo in the third one fails
     # the run up front rather than after two files of output.
@@ -271,9 +323,24 @@ def _run() -> None:
             if args.limit is not None and emitted >= args.limit:
                 return
 
+    # Field names vary by event type, so a --fields name that matches nothing
+    # can only be reported once the events have been read.
+    matched_fields = set()
+    fields_seen = {}
+
+    def extract_event(norm):
+        """Extract *norm*, trimmed to --fields when it is given."""
+        result = extract(norm)
+        if not args.fields:
+            return result
+        for section in result.values():
+            fields_seen.update(dict.fromkeys(section))
+        return {part: _select_fields(section, args.fields, matched_fields)
+                for part, section in result.items()}
+
     def to_record(norm):
         """The extracted record for *norm*, as every format but text carries it."""
-        result = extract(norm)
+        result = extract_event(norm)
         if not show_iocs:
             # Dropped at the source, so every format honours --no-iocs and
             # CSV keeps the Key Detail columns that share an IOC's name.
@@ -316,6 +383,7 @@ def _run() -> None:
     elif args.summary:
         rows = summary_mod.summarize(matching())
         count = sum(row["Count"] for row in rows)
+        rows = [{c: row[c] for c in summary_columns} for row in rows]
         if rows:
             if args.format == "json":
                 print(render_json(rows))
@@ -323,11 +391,11 @@ def _run() -> None:
                 for row in rows:
                     print(render_ndjson_line(row))
             elif args.format == "csv":
-                print(render_csv(rows, summary_mod.COLUMNS))
+                print(render_csv(rows, summary_columns))
             elif args.format == "markdown":
-                print(render_table_markdown(rows, summary_mod.COLUMNS))
+                print(render_table_markdown(rows, summary_columns))
             else:
-                print(render_table_text(rows, summary_mod.COLUMNS, color=color))
+                print(render_table_text(rows, summary_columns, color=color))
     elif args.format == "ndjson":
         # Each line stands alone, so nothing is held back: this streams in
         # constant memory, unlike the JSON array.
@@ -348,7 +416,14 @@ def _run() -> None:
             elif args.format == "markdown":
                 print(render_markdown(records, show_iocs=show_iocs))
             else:
-                print(render_csv([flatten_record(r) for r in records]))
+                rows = [flatten_record(r) for r in records]
+                columns = column_union(rows)
+                if args.fields:
+                    # Key Details come before IOCs in a record; a CSV header
+                    # follows the order the fields were asked for instead.
+                    rank = {n.casefold(): i for i, n in enumerate(args.fields)}
+                    columns.sort(key=lambda c: rank.get(c.casefold(), -1))
+                print(render_csv(rows, columns))
     else:
         # Stream text output, holding at most one record. The only reason to
         # look ahead is to decide whether headers carry an "EVENT #n" index,
@@ -375,7 +450,7 @@ def _run() -> None:
         pending = None
         for norm in matching():
             count += 1
-            result = extract(norm)
+            result = extract_event(norm)
             if live or single:
                 emit(count, norm, result, show_index=not single)
                 continue
@@ -388,6 +463,17 @@ def _run() -> None:
             emit(count, norm, result, show_index=True)
         if pending is not None:
             emit(1, *pending, show_index=False)
+
+    if args.fields and not args.summary and count:
+        missing = [n for n in args.fields if n.casefold() not in matched_fields]
+        if missing:
+            print(f"snitch: no matching event has a field named "
+                  f"{', '.join(map(repr, missing))}; fields seen: "
+                  f"{', '.join(fields_seen)}", file=sys.stderr)
+            # Some fields were shown, so the output stands; none at all is
+            # most likely a typo, and an empty result should not look fine.
+            if len(missing) == len(args.fields) and not interrupted:
+                sys.exit(1)
 
     if interrupted:
         sys.exit(130)

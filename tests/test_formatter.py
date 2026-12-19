@@ -33,6 +33,13 @@ def test_text_skips_none_values():
     assert "Category" not in out
 
 
+def test_text_omits_key_details_heading_when_nothing_to_show():
+    out = render_text(1, "alert", "TS", {"Category": None}, IOCS, color=False)
+    assert "KEY DETAILS" not in out
+    # No blank line left hanging between the header and the IOCs.
+    assert "-\nIOCs" in out
+
+
 def test_text_without_color_has_no_escapes():
     out = render_text(1, "alert", "TS", KEY_DETAILS, IOCS, color=False)
     assert "\033" not in out

@@ -75,17 +75,19 @@ def render_text(index: int, event_type: str, timestamp: str,
         lines.append(header)
         lines.append(DIVIDER)
 
-    if color:
-        lines.append(f"{YELLOW}KEY DETAILS{RESET}")
-    else:
-        lines.append("KEY DETAILS")
-
-    for key, val in key_details.items():
-        if val is not None:
+    # --fields can trim a section to nothing; its heading goes with it.
+    details = {k: v for k, v in key_details.items() if v is not None}
+    if details:
+        if color:
+            lines.append(f"{YELLOW}KEY DETAILS{RESET}")
+        else:
+            lines.append("KEY DETAILS")
+        for key, val in details.items():
             lines.append(_label(key, val, color))
 
     if show_iocs and iocs:
-        lines.append("")
+        if details:
+            lines.append("")
         if color:
             lines.append(f"{YELLOW}IOCs{RESET}")
         else:
