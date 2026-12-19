@@ -58,7 +58,7 @@ indicators are potentially worth pivoting on.
 - **Key details** per event: signature, severity, CVE, MITRE ATT&CK, 5-tuple
 - **IOCs**: suspicious peer, domain, URL, User-Agent, hashes, JA3, HASSH
 - **Summaries** that collapse thousands of events into a short table
-- Text, JSON, Markdown, or CSV
+- Text, JSON, NDJSON for piping into `jq`, Markdown, or CSV
 
 </td>
 </tr>
@@ -189,7 +189,8 @@ snitch eve.json --limit 10               # the first 10 matches
 ```bash
 snitch eve.json --format markdown        # ticket-ready Markdown tables
 snitch eve.json --format csv > iocs.csv  # a spreadsheet of indicators
-snitch eve.json --format json            # for scripts and other tools
+snitch eve.json --format json            # one JSON array, for scripts and other tools
+snitch eve.json --format ndjson          # one JSON object per line, streamed, for jq
 ```
 
 #### Hunt beyond alerts
@@ -227,6 +228,31 @@ A `_search` response can be piped straight in:
 
 ```bash
 curl -s -u "$ES_USER" "https://localhost:9200/filebeat-*/_search?size=100&q=event.kind:alert" | snitch - --summary
+```
+
+#### Pair it with jq
+
+Snitch decides what each field means; [jq](https://jqlang.org/) is good at slicing the result.
+`--format ndjson` writes one record per line as each event is read, so the two stream
+together even on a multi-gigabyte log or a live `tail -f`. The record layout is the same as
+`--format json`, shown [below](#-output-formats).
+
+```bash
+# Unique domains that never resolved: a DGA candidate list
+snitch eve.json --type dns --format ndjson \
+  | jq -r 'select(.key_details["Response Code"] == "NXDOMAIN") | .iocs.Domain' | sort -u
+
+# A blocklist of the suspicious peers behind the most severe alerts
+snitch eve.json --severity 1 --format ndjson | jq -r '.iocs["Suspicious IP"] // empty' | sort -u
+
+# How often each client TLS fingerprint appears
+snitch eve.json --type tls --format ndjson | jq -r '.iocs["JA3 Hash"] // empty' | sort | uniq -c | sort -rn
+
+# Summary rows seen more than five times, trimmed to three fields
+snitch eve.json --summary --format ndjson | jq -c 'select(.Count > 5) | {Count, Signature, "Source IP"}'
+
+# Alerts per MITRE ATT&CK tactic
+snitch eve.json --format ndjson | jq -s 'group_by(.key_details["MITRE Tactic"]) | map({tactic: .[0].key_details["MITRE Tactic"], alerts: length})'
 ```
 
 ## 🧾 Output formats
@@ -436,6 +462,30 @@ on the endpoint long after the addresses have gone stale.
 </details>
 
 <details>
+<summary><b>NDJSON</b> (<code>--format ndjson</code>)</summary>
+
+<br>
+
+The same records as `--format json`, one compact object per line instead of one array. Each
+line is written as soon as its event is read, so memory stays flat however large the log is,
+and a downstream tool sees each event the moment it arrives. With `--summary`, each line is
+one summary row.
+
+```bash
+snitch tests/samples/eve/dns_dga.ndjson --type dns --limit 2 --format ndjson
+```
+
+```json
+{"event_type":"dns","timestamp":"2026-03-11T04:00:00.000000+0000","key_details":{"Query Name":"kqjfhslwmxbvzt.example","Query Type":"A","Response Code":"NXDOMAIN","Unresolved":"Yes (NXDOMAIN)","Answer Count":null,"Resolved Address":null,"Querying Host":"10.20.5.31","DNS Server":"91.219.236.53","Time Observed":"2026-03-11T04:00:00.000000+0000","Network Direction":"Outbound","Packet Direction":null,"Source IP":"10.20.5.31","Source Host":null,"Source Port":51000,"Destination IP":"91.219.236.53","Destination Host":null,"Destination Port":53,"Protocol":"UDP","App Protocol":"dns"},"iocs":{"Domain":"kqjfhslwmxbvzt.example","Querying Host":"10.20.5.31","Community ID":"1:synthEVE0000xxxxxxxx="}}
+{"event_type":"dns","timestamp":"2026-03-11T04:01:07.001117+0000","key_details":{"Query Name":"wprnvdgkxlmzqb.example","Query Type":"A","Response Code":"NXDOMAIN","Unresolved":"Yes (NXDOMAIN)","Answer Count":null,"Resolved Address":null,"Querying Host":"10.20.5.31","DNS Server":"91.219.236.53","Time Observed":"2026-03-11T04:01:07.001117+0000","Network Direction":"Outbound","Packet Direction":null,"Source IP":"10.20.5.31","Source Host":null,"Source Port":51001,"Destination IP":"91.219.236.53","Destination Host":null,"Destination Port":53,"Protocol":"UDP","App Protocol":"dns"},"iocs":{"Domain":"wprnvdgkxlmzqb.example","Querying Host":"10.20.5.31","Community ID":"1:synthEVE0001xxxxxxxx="}}
+```
+
+A newline or control character inside a value is escaped, so a hostile User-Agent cannot
+split one record across two lines.
+
+</details>
+
+<details>
 <summary><b>Markdown</b> (<code>--format markdown</code>)</summary>
 
 <br>
@@ -528,10 +578,9 @@ needed. Any of these shapes may also be gzip-compressed, on a file or on stdin.
 | JSON array | An array of any of the above, such as a paste from Kibana | Read whole, since a JSON array cannot be parsed incrementally |
 | Pretty-printed object | A single event spanning multiple lines | Read whole |
 
-> [!NOTE]
-> `--format json` and `--format csv` hold their records in memory, since a JSON array has to
-> be closed and a CSV header has to cover every column. Reach for `--summary` or `--limit`
-> when working against a very large log.
+> [!TIP]
+> Reach for
+> `--format ndjson`, `--summary`, or `--limit` when working against a very large log.
 
 <details>
 <summary><b>Elastic Common Schema: UniFi and Kibana security alerts</b></summary>
@@ -581,7 +630,7 @@ Several paths are read one after another as a single log, so `--summary`, `--lim
 
 Piped stdin streams like a file does, so `zcat` and `tail -f` work against logs of any size.
 On a pipe, text output prints each event the moment it arrives, numbered, rather than waiting
-to see whether another follows. Ctrl+C ends the run and still prints whatever JSON, CSV,
+to see whether another follows, and NDJSON writes each line the same way. Ctrl+C ends the run and still prints whatever JSON, CSV,
 Markdown, or `--summary` output had been collected.
 
 Text pasted at an interactive prompt is read whole, since it is most often one pretty-printed
@@ -611,14 +660,14 @@ event copied from Kibana.
 | Flag | Description |
 | --- | --- |
 | `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
-| `--format FORMAT` | Output format: `text` (default), `json`, `markdown`, or `csv`. |
+| `--format FORMAT` | Output format: `text` (default), `json`, `ndjson`, `markdown`, or `csv`. `ndjson` writes one JSON object per line as each event is read. |
 | `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring, case-insensitive. Alerts only. |
 | `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Alerts only. |
 | `--since WHEN` | Show only events at or after `WHEN`: a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`). |
 | `--summary` | Collapse repeated events into one row per signature/source/destination, with a count and a first/last-seen window. |
 | `--limit N` | Show only the first N matching events. |
-| `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON, and the IOC-only columns in CSV. |
+| `--no-iocs` | Suppress IOCs in every format: the IOCs section in text and Markdown, the `iocs` object in JSON and NDJSON, and the IOC-only columns in CSV. |
 | `--no-color` | Disable colored output. Color is also off when stdout is not a TTY or when `NO_COLOR` is set. |
 | `--version` | Print the version and exit. |
 | `-h`, `--help` | Show help and exit. |

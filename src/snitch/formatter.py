@@ -102,6 +102,15 @@ def render_json(records: list[dict]) -> str:
     return json.dumps(records, indent=2)
 
 
+def render_ndjson_line(record: dict) -> str:
+    """One record as a single compact JSON line, for jq and other line tools.
+
+    json.dumps escapes every newline and control character inside a value, so
+    an attacker-chosen string cannot split one record across two lines.
+    """
+    return json.dumps(record, separators=(",", ":"))
+
+
 # --- Row helpers shared by the table-shaped renderers -------------------------
 
 def flatten_record(record: dict) -> dict:

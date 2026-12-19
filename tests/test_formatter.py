@@ -6,7 +6,7 @@ import re
 
 from snitch.formatter import (
     column_union, flatten_record, render_csv, render_json, render_markdown,
-    render_table_markdown, render_table_text, render_text,
+    render_ndjson_line, render_table_markdown, render_table_text, render_text,
 )
 
 KEY_DETAILS = {
@@ -68,6 +68,21 @@ def test_json_roundtrips():
     assert parsed[0]["key_details"]["Severity"] == 1
     # Unlike text, JSON keeps nulls so consumers see a stable schema.
     assert parsed[0]["key_details"]["Category"] is None
+
+
+# --- NDJSON -------------------------------------------------------------------
+
+def test_ndjson_line_roundtrips_like_json():
+    line = render_ndjson_line(RECORD)
+    assert json.loads(line) == json.loads(render_json([RECORD]))[0]
+
+
+def test_ndjson_line_is_one_line_whatever_the_values_hold():
+    hostile = {**RECORD, "iocs": {"User-Agent": "a\nb\r\nc\u2028d\x1b[2J"}}
+    line = render_ndjson_line(hostile)
+    assert line.splitlines() == [line]
+    assert json.loads(line)["iocs"]["User-Agent"] == "a\nb\r\nc\u2028d\x1b[2J"
+    assert "\x1b" not in line
 
 
 # --- Row helpers --------------------------------------------------------------

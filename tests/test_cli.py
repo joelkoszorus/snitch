@@ -219,6 +219,39 @@ def test_json_output_is_valid(monkeypatch, capsys):
     assert record["key_details"]["Signature ID"] == 2034125
 
 
+def test_ndjson_is_one_record_per_line(monkeypatch, capsys, many_events):
+    code, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "ndjson")
+    lines = out.splitlines()
+    assert code == 0
+    assert len(lines) == 6
+    records = [json.loads(line) for line in lines]
+    # The same records --format json puts in its array.
+    _, array, _ = run_cli(monkeypatch, capsys, many_events, "--format", "json")
+    assert records == json.loads(array)
+
+
+def test_ndjson_honours_filters_and_no_iocs(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "ndjson",
+                        "--severity", "1", "--limit", "2", "--no-iocs")
+    records = [json.loads(line) for line in out.splitlines()]
+    assert len(records) == 2
+    assert all("iocs" not in r for r in records)
+
+
+def test_ndjson_summary_is_one_row_per_line(monkeypatch, capsys, many_events):
+    _, out, _ = run_cli(monkeypatch, capsys, many_events, "--summary", "--format", "ndjson")
+    rows = [json.loads(line) for line in out.splitlines()]
+    assert [row["Count"] for row in rows] == [4, 2]
+
+
+def test_ndjson_with_no_matches_prints_nothing(monkeypatch, capsys, many_events):
+    code, out, err = run_cli(monkeypatch, capsys, many_events, "--format", "ndjson",
+                             "--sig", "no such signature")
+    assert code == 1
+    assert out == ""
+    assert "No matching events" in err
+
+
 def test_csv_output_is_valid(monkeypatch, capsys, many_events):
     _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "csv")
     rows = list(csv.DictReader(io.StringIO(out)))
@@ -505,6 +538,17 @@ def test_piped_text_prints_each_event_before_waiting_for_the_next(monkeypatch, c
     assert code == 130
 
 
+def test_piped_ndjson_prints_each_event_before_waiting_for_the_next(monkeypatch, capsys):
+    pipe = _TailPipe(2)
+    monkeypatch.setattr(sys, "stdin", pipe)
+    code, out, _ = run_cli(monkeypatch, capsys, "--format", "ndjson")
+    # Both lines were already written while snitch sat waiting for a third,
+    # which is what lets `tail -f | snitch --format ndjson | jq` keep up.
+    assert len(pipe.output_when_blocked.splitlines()) == 2
+    assert len(out.splitlines()) == 2
+    assert code == 130
+
+
 def test_limit_one_is_never_numbered(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", _TailPipe(3))
     code, out, _ = run_cli(monkeypatch, capsys, "--no-color", "--limit", "1")
@@ -513,7 +557,7 @@ def test_limit_one_is_never_numbered(monkeypatch, capsys):
     assert out.count("ET TEST") == 1
 
 
-@pytest.mark.parametrize("fmt", ["json", "csv", "markdown"])
+@pytest.mark.parametrize("fmt", ["json", "ndjson", "csv", "markdown"])
 def test_ctrl_c_still_prints_what_was_collected(monkeypatch, capsys, fmt):
     monkeypatch.setattr(sys, "stdin", _TailPipe(2))
     code, out, _ = run_cli(monkeypatch, capsys, "--format", fmt)

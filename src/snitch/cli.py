@@ -43,9 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--format",
-        choices=["text", "json", "markdown", "csv"],
+        choices=["text", "json", "ndjson", "markdown", "csv"],
         default="text",
-        help="Output format (default: text)",
+        help="Output format (default: text). ndjson writes one JSON object "
+             "per line as each event is read, for piping into jq",
     )
     parser.add_argument(
         "--type",
@@ -167,7 +168,8 @@ def _run() -> None:
     from snitch.extractors import get as get_extractor
     from snitch.formatter import (
         flatten_record, render_csv, render_json, render_markdown,
-        render_table_markdown, render_table_text, render_text,
+        render_ndjson_line, render_table_markdown, render_table_text,
+        render_text,
     )
     from snitch.timeutil import parse_since, parse_timestamp
 
@@ -242,6 +244,23 @@ def _run() -> None:
             if args.limit is not None and emitted >= args.limit:
                 return
 
+    def to_record(norm):
+        """The extracted record for *norm*, as every format but text carries it."""
+        result = extract(norm)
+        if not show_iocs:
+            # Dropped at the source, so every format honours --no-iocs and
+            # CSV keeps the Key Detail columns that share an IOC's name.
+            result = {"key_details": result["key_details"]}
+        return {
+            "event_type": norm.get("event_type"),
+            "timestamp":  norm.get("timestamp"),
+            **result,
+        }
+
+    # A pipe may be a live `tail -f`, where the next event can be minutes away,
+    # so streamed output is flushed per event rather than left in a buffer.
+    live = None in sources and not sys.stdin.isatty()
+
     count = 0
 
     if args.summary:
@@ -250,29 +269,29 @@ def _run() -> None:
         if rows:
             if args.format == "json":
                 print(render_json(rows))
+            elif args.format == "ndjson":
+                for row in rows:
+                    print(render_ndjson_line(row))
             elif args.format == "csv":
                 print(render_csv(rows, summary_mod.COLUMNS))
             elif args.format == "markdown":
                 print(render_table_markdown(rows, summary_mod.COLUMNS))
             else:
                 print(render_table_text(rows, summary_mod.COLUMNS, color=color))
+    elif args.format == "ndjson":
+        # Each line stands alone, so nothing is held back: this streams in
+        # constant memory, unlike the JSON array.
+        for norm in matching():
+            count += 1
+            print(render_ndjson_line(to_record(norm)), flush=live)
     elif args.format in ("json", "markdown", "csv"):
         # These formats need every record before writing: a JSON array has to be
         # closed and a CSV header has to cover every column. Callers working
-        # against very large logs should reach for --limit or --summary.
+        # against very large logs should reach for ndjson, --limit or --summary.
         records = []
         for norm in matching():
             count += 1
-            result = extract(norm)
-            if not show_iocs:
-                # Dropped at the source, so every format honours --no-iocs and
-                # CSV keeps the Key Detail columns that share an IOC's name.
-                result = {"key_details": result["key_details"]}
-            records.append({
-                "event_type": norm.get("event_type"),
-                "timestamp":  norm.get("timestamp"),
-                **result,
-            })
+            records.append(to_record(norm))
         if records:
             if args.format == "json":
                 print(render_json(records))
@@ -286,11 +305,9 @@ def _run() -> None:
         # which is a question of "is there more than one result" — buffering
         # every record to answer it would undo the loader's streaming.
         #
-        # A pipe may be a live `tail -f`, where the next event can be minutes
-        # away, so there nothing is held back: every event is numbered and
-        # printed (and flushed) the moment it arrives. --limit 1 can only ever
-        # produce one event, so it needs neither the wait nor the number.
-        live = None in sources and not sys.stdin.isatty()
+        # On a live pipe nothing is held back either: every event is numbered
+        # and printed (and flushed) the moment it arrives. --limit 1 can only
+        # ever produce one event, so it needs neither the wait nor the number.
         single = args.limit == 1
 
         def emit(index, norm, result, show_index):
