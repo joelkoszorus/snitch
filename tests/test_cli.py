@@ -252,6 +252,72 @@ def test_ndjson_with_no_matches_prints_nothing(monkeypatch, capsys, many_events)
     assert "No matching events" in err
 
 
+def test_list_prints_each_value_once(monkeypatch, capsys, tmp_path):
+    lines = [_event_line(n) for n in (1, 2, 3)]
+    lines.insert(1, lines[0].replace("185.220.101.47", "198.51.100.7"))
+    path = tmp_path / "peers.ndjson"
+    path.write_text("".join(lines), encoding="utf-8")
+    code, out, _ = run_cli(monkeypatch, capsys, str(path), "--list", "suspicious ip")
+    assert code == 0
+    # First-seen order, each value once, and nothing but the values.
+    assert out.splitlines() == ["185.220.101.47", "198.51.100.7"]
+
+
+def test_list_splits_resolved_addresses(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "dns.ndjson"
+    path.write_text(json.dumps({
+        "event_type": "dns", "timestamp": "2026-03-10T00:00:00Z",
+        "src_ip": "10.0.0.5", "dest_ip": "10.0.0.53",
+        "dns": {"type": "answer", "rrname": "a.example", "rcode": "NOERROR",
+                "answers": [{"rdata": "203.0.113.1"}, {"rdata": "203.0.113.2"}]},
+    }) + "\n", encoding="utf-8")
+    code, out, _ = run_cli(monkeypatch, capsys, str(path), "--type", "dns",
+                           "--list", "Resolved Address")
+    assert code == 0
+    assert out.splitlines() == ["203.0.113.1", "203.0.113.2"]
+
+
+def test_list_keeps_a_hostile_value_on_one_line(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "ua.ndjson"
+    path.write_text(json.dumps({
+        "event_type": "alert", "timestamp": "2026-03-10T00:00:00Z",
+        "alert": {"signature": "ET TEST"},
+        "http": {"http_user_agent": "evil\n203.0.113.66\x1b[2J"},
+    }) + "\n", encoding="utf-8")
+    _, out, _ = run_cli(monkeypatch, capsys, str(path), "--list", "User-Agent")
+    assert out.splitlines() == ["evil\\n203.0.113.66\\x1b[2J"]
+
+
+def test_list_names_the_iocs_seen_when_the_field_matches_none(monkeypatch, capsys, many_events):
+    code, out, err = run_cli(monkeypatch, capsys, many_events, "--list", "JA3 Hash")
+    assert code == 1
+    assert out == ""
+    assert "no matching event has an IOC named 'JA3 Hash'" in err
+    assert "Suspicious IP" in err
+
+
+def test_list_with_no_matching_events(monkeypatch, capsys, many_events):
+    code, _, err = run_cli(monkeypatch, capsys, many_events, "--list", "Suspicious IP",
+                           "--sig", "no such signature")
+    assert code == 1
+    assert "No matching events" in err
+
+
+@pytest.mark.parametrize("extra", [
+    ["--summary"], ["--no-iocs"], ["--format", "json"],
+])
+def test_list_rejects_options_that_contradict_it(monkeypatch, capsys, many_events, extra):
+    code, _, err = run_cli(monkeypatch, capsys, many_events, "--list", "Suspicious IP", *extra)
+    assert code == 2
+    assert "--list" in err
+
+
+def test_list_rejects_an_empty_name(monkeypatch, capsys, many_events):
+    code, _, err = run_cli(monkeypatch, capsys, many_events, "--list", "  ")
+    assert code == 2
+    assert "needs the name of an IOC" in err
+
+
 def test_csv_output_is_valid(monkeypatch, capsys, many_events):
     _, out, _ = run_cli(monkeypatch, capsys, many_events, "--format", "csv")
     rows = list(csv.DictReader(io.StringIO(out)))
@@ -546,6 +612,14 @@ def test_piped_ndjson_prints_each_event_before_waiting_for_the_next(monkeypatch,
     # which is what lets `tail -f | snitch --format ndjson | jq` keep up.
     assert len(pipe.output_when_blocked.splitlines()) == 2
     assert len(out.splitlines()) == 2
+    assert code == 130
+
+
+def test_piped_list_prints_each_value_before_waiting_for_the_next(monkeypatch, capsys):
+    pipe = _TailPipe(1)
+    monkeypatch.setattr(sys, "stdin", pipe)
+    code, _, _ = run_cli(monkeypatch, capsys, "--list", "Suspicious IP")
+    assert pipe.output_when_blocked == "185.220.101.47\n"
     assert code == 130
 
 

@@ -23,6 +23,17 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _list_values(name: str, value) -> list[str]:
+    """The separate values one IOC holds, for --list.
+
+    The DNS extractor joins every address a query resolved to into one
+    "a, b" string; a list wants each address on a line of its own.
+    """
+    if name == "Resolved Address":
+        return [part for part in str(value).split(", ") if part]
+    return [str(value)]
+
+
 def build_parser() -> argparse.ArgumentParser:
     # Imported here rather than at module scope to keep importing snitch.cli
     # cheap; pulling in the registry loads every extractor module.
@@ -41,12 +52,21 @@ def build_parser() -> argparse.ArgumentParser:
              "(and their rotations), oldest first. Wildcards are expanded. "
              "Omit, or give -, to read from stdin.",
     )
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--format",
         choices=["text", "json", "ndjson", "markdown", "csv"],
         default="text",
         help="Output format (default: text). ndjson writes one JSON object "
              "per line as each event is read, for piping into jq",
+    )
+    output.add_argument(
+        "--list",
+        dest="list_field",
+        metavar="FIELD",
+        help="Print each unique value of one IOC, such as 'Suspicious IP', "
+             "Domain or 'JA3 Hash', one per line in the order first seen. "
+             "The name is case-insensitive.",
     )
     parser.add_argument(
         "--type",
@@ -161,6 +181,13 @@ def _run() -> None:
             if value is not None:
                 parser.error(f"{flag} {reason} and cannot be used with "
                              f"--type {args.event_type}")
+    if args.list_field is not None:
+        if not args.list_field.strip():
+            parser.error("--list needs the name of an IOC, such as 'Suspicious IP'")
+        if args.summary:
+            parser.error("--list prints IOC values and cannot be used with --summary")
+        if args.no_iocs:
+            parser.error("--list prints IOC values and cannot be used with --no-iocs")
 
     from snitch import summary as summary_mod
     from snitch.loader import InputError, expand_inputs, iter_events
@@ -169,7 +196,7 @@ def _run() -> None:
     from snitch.formatter import (
         flatten_record, render_csv, render_json, render_markdown,
         render_ndjson_line, render_table_markdown, render_table_text,
-        render_text,
+        render_text, safe_text,
     )
     from snitch.timeutil import parse_since, parse_timestamp
 
@@ -263,7 +290,30 @@ def _run() -> None:
 
     count = 0
 
-    if args.summary:
+    if args.list_field is not None:
+        wanted = args.list_field.strip().casefold()
+        listed = set()
+        # Every IOC name met, in order, to suggest when FIELD matches none.
+        ioc_names = {}
+        for norm in matching():
+            count += 1
+            for name, value in extract(norm)["iocs"].items():
+                ioc_names.setdefault(name, None)
+                if name.casefold() != wanted:
+                    continue
+                for item in _list_values(name, value):
+                    # safe_text writes out newlines and escapes, so a hostile
+                    # value stays one line and cannot reach the terminal.
+                    item = safe_text(item)
+                    if item not in listed:
+                        listed.add(item)
+                        print(item, flush=live)
+        if count and not listed and not interrupted:
+            hint = f"; IOCs seen: {', '.join(ioc_names)}" if ioc_names else ""
+            print(f"snitch: no matching event has an IOC named "
+                  f"{args.list_field.strip()!r}{hint}", file=sys.stderr)
+            sys.exit(1)
+    elif args.summary:
         rows = summary_mod.summarize(matching())
         count = sum(row["Count"] for row in rows)
         if rows:

@@ -13,6 +13,10 @@ changes are listed under **Changed** and marked as such.
 - `--format ndjson`: the same records as `--format json`, one compact object
   per line, written as each event is read. It streams in constant memory and
   pipes straight into `jq`. With `--summary`, each line is one summary row.
+- `--list FIELD`: each unique value of one IOC, one per line in the order
+  first seen, such as `--list "Suspicious IP"` for a blocklist. The name is
+  case-insensitive, and a name no event carries is reported with the IOC
+  names that were seen.
 
 ## [0.3.0] - 2026-12-08
 

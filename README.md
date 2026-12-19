@@ -191,6 +191,7 @@ snitch eve.json --format markdown        # ticket-ready Markdown tables
 snitch eve.json --format csv > iocs.csv  # a spreadsheet of indicators
 snitch eve.json --format json            # one JSON array, for scripts and other tools
 snitch eve.json --format ndjson          # one JSON object per line, streamed, for jq
+snitch eve.json --list "Suspicious IP"   # each value of one IOC once, ready for a blocklist
 ```
 
 #### Hunt beyond alerts
@@ -661,6 +662,7 @@ event copied from Kibana.
 | --- | --- |
 | `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
 | `--format FORMAT` | Output format: `text` (default), `json`, `ndjson`, `markdown`, or `csv`. `ndjson` writes one JSON object per line as each event is read. |
+| `--list FIELD` | Print each unique value of one IOC, such as `"Suspicious IP"`, `Domain`, or `"JA3 Hash"`, one per line in the order first seen. The name is case-insensitive. Cannot be combined with `--format`, `--summary`, or `--no-iocs`. |
 | `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring, case-insensitive. Alerts only. |
 | `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Alerts only. |
