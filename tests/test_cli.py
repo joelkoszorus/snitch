@@ -110,7 +110,9 @@ def test_parser_defaults():
     args = build_parser().parse_args([])
     assert args.paths == []
     assert args.format == "text"
-    assert args.event_type == "alert"
+    # Unset rather than "alert", since --host changes what the default is.
+    assert args.event_type is None
+    assert args.host is None
     assert args.no_color is False
 
 

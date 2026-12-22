@@ -50,6 +50,12 @@ def parse_timestamp(value) -> datetime | None:
         return None
 
 
+def chronological(events: list[dict]) -> list[dict]:
+    """*events* oldest first. Ties keep their order; undated events go last."""
+    undated = datetime.max.replace(tzinfo=timezone.utc)
+    return sorted(events, key=lambda e: parse_timestamp(e.get("timestamp")) or undated)
+
+
 def parse_since(value, now: datetime | None = None) -> datetime:
     """Resolve a --since argument into an absolute cutoff.
 

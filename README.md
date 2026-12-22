@@ -156,6 +156,8 @@ indicators that actually matter for it.
 | `anomaly` | Decoder, stream, and application-layer parser events. |
 | `ssh` | Client and server banners, the HASSH fingerprint of each side, and a flag on any side still offering SSH-1. A brute force names the attacker's tool, and a reverse tunnel names the server it reached. |
 
+`--type all` reads all of them at once, and `--host` narrows that to one machine.
+
 ### Built for real logs
 
 | | |
@@ -166,7 +168,7 @@ indicators that actually matter for it.
 | 🩹 **Survives damaged input** | Truncated lines, a syslog preamble, a UTF-8 BOM, or a corrupt byte in a rotated log produce a warning and every event that could still be read. |
 | 🛡️ **Safe on hostile data** | Most values were chosen by an attacker. Terminal escape sequences are shown rather than run, Markdown and HTML render as plain text in a ticket, and a CSV cell cannot become a spreadsheet formula. |
 | 📊 **Summaries** | `--summary` collapses repeated events into one row per signature, source, and destination, with a count and a time window. |
-| 🎯 **Filters** | Narrow by signature keyword, severity, time window, or event count. |
+| 🎯 **Filters** | Narrow by host, signature keyword, severity, time window, or event count. |
 
 ## 🧰 Usage
 
@@ -183,6 +185,22 @@ snitch eve.json --severity 1 --since 24h # only the most severe alerts from the 
 snitch eve.json --sig "ET MALWARE"       # signature keyword, case-insensitive
 snitch eve.json --limit 10               # the first 10 matches
 ```
+
+#### Investigate a host
+
+An alert names a machine; `--host` shows what else it did. Alerts, DNS lookups, TLS sessions,
+flows, and the rest come back together, oldest first:
+
+```bash
+snitch /var/log/suricata --host 10.20.5.31 --summary     # the overview, one row per activity
+snitch /var/log/suricata --host 10.20.5.31 --since 24h   # every event, in order
+snitch eve.json --host 10.20.5.31 --type alert           # only its alerts
+snitch eve.json --host 185.220.101.47 --format markdown  # an external peer works too
+```
+
+The host is matched at either end of an event, so a domain name seen in a DNS query or a TLS
+handshake is not a match. Traffic of a type snitch cannot read, such as `smb`, is counted in
+a note on stderr, so a gap in the picture is never silent.
 
 #### Write it up
 
@@ -583,6 +601,8 @@ needed. Any of these shapes may also be gzip-compressed, on a file or on stdin.
 > [!TIP]
 > Reach for
 > `--format ndjson`, `--summary`, or `--limit` when working against a very large log.
+> `--host` holds that host's events in memory to sort them, unless `--summary` is given
+> without `--limit`.
 
 <details>
 <summary><b>Elastic Common Schema: UniFi and Kibana security alerts</b></summary>
@@ -664,7 +684,8 @@ event copied from Kibana.
 | `PATH ...` | EVE JSON log files or directories, plain or gzip-compressed, read in turn as one log. Wildcards are expanded. Omit them, or give `-` (once), to read from stdin. |
 | `--format FORMAT` | Output format: `text` (default), `json`, `ndjson`, `markdown`, or `csv`. `ndjson` writes one JSON object per line as each event is read. |
 | `--list FIELD` | Print each unique value of one IOC, such as `"Suspicious IP"`, `Domain`, or `"JA3 Hash"`, one per line in the order first seen. The name is case-insensitive. Cannot be combined with `--format`, `--summary`, `--fields`, or `--no-iocs`. |
-| `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, or `tls`. A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
+| `--host HOST` | Show only events with this IP address, or host name the sensor recorded, at either end. Covers every event type unless `--type` is given, oldest event first, and `--limit` keeps the earliest. On a pipe, events keep the order they arrive in. |
+| `--type TYPE` | Event type: `alert` (default), `anomaly`, `dns`, `fileinfo`, `flow`, `http`, `ssh`, `tls`, or `all` (the default with `--host`). A type with no extractor, such as `stats` or `smb`, is rejected rather than silently returning nothing. |
 | `--sig PATTERN` | Filter alerts by signature substring, case-insensitive. Alerts only. |
 | `--severity N` | Show only alerts at or above severity N. Suricata severity is inverted, so `1` is the most severe and `--severity 2` means severities 1 and 2. Alerts only. |
 | `--since WHEN` | Show only events at or after `WHEN`: a duration (`30m`, `24h`, `7d`, `2w`) or a timestamp (`2026-03-10`). |
@@ -682,7 +703,7 @@ event copied from Kibana.
 | :---: | --- |
 | `0` | Success. A reader that closes the pipe early, as `head` does, still counts as success. |
 | `1` | No events matched, or a path is missing or unreadable. |
-| `2` | Usage error: an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, or `--sig` or `--severity` with a non-alert `--type`. |
+| `2` | Usage error: an unparseable or out-of-range `--since`, a `--limit` or `--severity` below 1, a `--host` that is not one address or name, or `--sig` or `--severity` without alerts as the only `--type`. |
 | `130` | Interrupted with Ctrl+C, after printing what had been collected. |
 
 ## 🔧 Development
@@ -735,6 +756,7 @@ snitch/
 │   ├── test_ecs.py           # IDS alerts in Elastic Common Schema (UniFi, Kibana)
 │   ├── test_eve_samples.py   # every non-alert event type extracts and renders
 │   ├── test_formatter.py
+│   ├── test_host.py          # one host across every event type, in time order
 │   ├── test_inputs.py        # several files, log directories, and wildcards
 │   ├── test_loader.py
 │   ├── test_malformed.py     # damaged input degrades, never crashes

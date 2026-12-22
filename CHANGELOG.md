@@ -20,6 +20,11 @@ changes are listed under **Changed** and marked as such.
 - `--fields NAMES`: show only the named Key Details and IOCs, comma-separated
   and case-insensitive, in every format; CSV columns follow the order given.
   With `--summary`, it picks summary columns.
+- `--host HOST`: everything one machine did, across every event type and
+  oldest first. It matches an IP address, or a host name the sensor recorded,
+  at either end of an event. On a pipe, events keep the order they arrive in.
+- `--type all`: every event type snitch has an extractor for, in one run.
+  Traffic of any other type, such as `smb`, is counted in a note on stderr.
 
 ## [0.3.0] - 2026-12-08
 
