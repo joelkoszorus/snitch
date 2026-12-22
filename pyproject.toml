@@ -3,11 +3,18 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "snitch"
+# "snitch" is another project on PyPI. The command and the import are still snitch.
+name = "snitch-ids"
 version = "0.3.0"
 description = "Extract report-ready intelligence from Suricata EVE JSON logs"
+readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
+
+[project.urls]
+Homepage = "https://github.com/joelkoszorus/snitch"
+Changelog = "https://github.com/joelkoszorus/snitch/blob/main/CHANGELOG.md"
+Issues = "https://github.com/joelkoszorus/snitch/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]

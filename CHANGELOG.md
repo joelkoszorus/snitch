@@ -26,6 +26,13 @@ changes are listed under **Changed** and marked as such.
 - `--type all`: every event type snitch has an extractor for, in one run.
   Traffic of any other type, such as `smb`, is counted in a note on stderr.
 
+### Changed
+
+- The Python package is now named `snitch-ids`, since `snitch` is another
+  project on PyPI. The command is still `snitch`, and so is the import. If you
+  installed an earlier version with `pip`, run `pip uninstall snitch` before
+  installing this one. An `install.sh` setup is not affected.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

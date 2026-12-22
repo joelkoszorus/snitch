@@ -812,6 +812,7 @@ licence of the vendored capture.
 | **Tests** | Push or PR to `main` | Runs the `pytest` suite on Linux and Windows against Python 3.10 (the declared minimum) and 3.13. |
 | **CodeQL Analysis** | Push or PR to `main`, weekly (Mon 08:00 UTC), or manually | Static analysis of the Python source with GitHub's `security-extended` query suite. Flags injection, path traversal, insecure deserialization, and other CWEs. Results appear under Security, Code scanning. |
 | **Gitleaks Secret Scan** | Push or PR to `main` | Scans the full git history for accidentally committed secrets such as API keys, tokens, private keys, and credentials, using Gitleaks' built-in ruleset. Fails the check on a match. |
+| **Publish to PyPI** | Manually, from a release tag | Checks that the tag matches the version, runs the tests, then builds and uploads the package through PyPI Trusted Publishing, with no stored token. |
 
 </details>
 
