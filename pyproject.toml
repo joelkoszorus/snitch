@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 # "snitch" is another project on PyPI. The command and the import are still snitch.
 name = "snitch-ids"
-version = "0.3.0"
+version = "0.4.0"
 description = "Extract report-ready intelligence from Suricata EVE JSON logs"
 readme = "README.md"
 requires-python = ">=3.10"
