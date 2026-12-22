@@ -78,6 +78,16 @@ flowchart LR
 Snitch needs Python 3.10 or newer and nothing else.
 
 ```bash
+pip install snitch-ids
+snitch /var/log/suricata/eve.json --summary
+```
+
+The package is named `snitch-ids`; the command it installs is `snitch`. If your Linux
+distribution blocks `pip` outside a virtual environment, use `pipx install snitch-ids`.
+
+Or run it from a clone:
+
+```bash
 git clone https://github.com/joelkoszorus/snitch.git
 cd snitch
 ./install.sh
@@ -89,7 +99,7 @@ Linux distributions. If it is not on yours, the script tells you and shows the o
 to your shell config.
 
 <details>
-<summary><b>Install as a Python package instead</b></summary>
+<summary><b>Install the clone as a Python package</b></summary>
 
 <br>
 
